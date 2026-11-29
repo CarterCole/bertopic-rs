@@ -1,0 +1,13 @@
+[package]
+name = "hlda"
+description = "Hierarchical LDA (the nested Chinese restaurant process) fitted by collapsed Gibbs sampling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libm = "0.2"
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
