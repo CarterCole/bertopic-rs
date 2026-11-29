@@ -859,149 +859,137 @@
   "0.3": {
    "-1": [
     [
-     "the",
-     0.09434855972006745
-    ],
-    [
-     "in",
-     0.04619794647557769
-    ],
-    [
-     "of",
-     0.03443687335218499
-    ],
-    [
      "to",
      0.03312448688641372
     ],
     [
-     "from",
-     0.028213485232697854
+     "at",
+     0.028692088377456196
     ],
     [
-     "after",
-     0.02305082104624767
+     "night",
+     0.02109993779743068
     ],
     [
-     "my",
+     "his",
      0.02049434884104014
     ],
     [
-     "took",
-     0.016378096796277063
+     "old",
+     0.01991728968556109
+    ],
+    [
+     "train",
+     0.018711118704479543
+    ],
+    [
+     "morning",
+     0.01582495334807301
     ],
     [
      "were",
      0.01582495334807301
     ],
     [
-     "she",
-     0.015381010952284236
+     "up",
+     0.015338502468758411
+    ],
+    [
+     "every",
+     0.01451335009612139
     ]
    ],
    "0": [
-    [
-     "the",
-     0.10759090717948676
-    ],
-    [
-     "for",
-     0.061361376040755866
-    ],
-    [
-     "he",
-     0.060402242920421775
-    ],
     [
      "of",
      0.05062113134611562
     ],
     [
-     "was",
-     0.044440330181553536
+     "his",
+     0.047340942836725665
     ],
     [
      "to",
      0.03825797180355777
     ],
     [
-     "my",
-     0.023670471418362832
+     "lost",
+     0.02620804581241363
     ],
     [
-     "went",
-     0.020533590814758834
+     "broke",
+     0.01965603435931022
     ],
     [
      "had",
      0.017715595021012977
     ],
     [
-     "takes",
+     "teacher",
+     0.016648974127913302
+    ],
+    [
+     "pupils",
+     0.016648974127913302
+    ],
+    [
+     "instructor",
+     0.016648974127913302
+    ],
+    [
+     "coach",
      0.016648974127913302
     ]
    ],
    "1": [
     [
-     "she",
-     0.10447282608447689
-    ],
-    [
-     "to",
-     0.07219003708879822
-    ],
-    [
-     "the",
-     0.05535230528823684
-    ],
-    [
-     "in",
-     0.04746425587590794
+     "her",
+     0.10900492793707124
     ],
     [
      "from",
      0.045090626511851195
     ],
     [
-     "of",
-     0.04002677009373605
+     "before",
+     0.03490050423405315
     ],
     [
-     "after",
-     0.02947174952730176
+     "at",
+     0.03275394803489033
     ],
     [
-     "for",
-     0.02830287698493856
+     "because",
+     0.028413298350896538
     ],
     [
-     "we",
-     0.028232600776166093
+     "had",
+     0.024513904622756107
     ],
     [
-     "take",
+     "sweet",
+     0.02303797097158206
+    ],
+    [
+     "bread",
+     0.02303797097158206
+    ],
+    [
+     "ordered",
+     0.02303797097158206
+    ],
+    [
+     "meal",
      0.021221130319604587
     ]
    ],
    "2": [
     [
-     "the",
-     0.11112997804568378
-    ],
-    [
-     "were",
-     0.06402323983106109
-    ],
-    [
-     "morning",
-     0.06402323983106109
-    ],
-    [
-     "rain",
+     "winter",
      0.058318977945204874
     ],
     [
-     "cold",
+     "downpour",
      0.058318977945204874
     ],
     [
@@ -1009,39 +997,35 @@
      0.05371977560905619
     ],
     [
-     "from",
-     0.0489187286810206
+     "dawn",
+     0.04795082350265587
     ],
     [
-     "up",
-     0.04137013237287983
+     "oaks",
+     0.03310293490505225
     ],
     [
-     "this",
-     0.04019997528409504
+     "rained",
+     0.03310293490505225
     ],
     [
-     "mountain",
+     "meteorologists",
+     0.03310293490505225
+    ],
+    [
+     "mountains",
+     0.03310293490505225
+    ],
+    [
+     "peaks",
+     0.03310293490505225
+    ],
+    [
+     "river",
      0.03310293490505225
     ]
    ],
    "3": [
-    [
-     "the",
-     0.13764835501108458
-    ],
-    [
-     "performed",
-     0.07911489256132444
-    ],
-    [
-     "for",
-     0.05831709071780363
-    ],
-    [
-     "album",
-     0.044907082235536
-    ],
     [
      "loud",
      0.044907082235536
@@ -1051,27 +1035,39 @@
      0.044907082235536
     ],
     [
+     "vocalist",
+     0.044907082235536
+    ],
+    [
+     "van",
+     0.044907082235536
+    ],
+    [
      "sang",
      0.044907082235536
     ],
     [
-     "penned",
+     "philharmonic",
      0.044907082235536
     ],
     [
-     "music",
+     "rendition",
      0.044907082235536
     ],
     [
-     "melody",
+     "ludwig",
+     0.044907082235536
+    ],
+    [
+     "orchestra",
+     0.044907082235536
+    ],
+    [
+     "lyrics",
      0.044907082235536
     ]
    ],
    "4": [
-    [
-     "my",
-     0.17215253026473717
-    ],
     [
      "year",
      0.1533850246875841
@@ -1081,31 +1077,35 @@
      0.08649000966449875
     ],
     [
-     "dad",
+     "sibling",
      0.07966915874224435
     ],
     [
-     "we",
-     0.0794939119311965
-    ],
-    [
-     "each",
-     0.06807428848732862
-    ],
-    [
-     "at",
-     0.04918643721849633
+     "relatives",
+     0.04909333566427241
     ],
     [
      "married",
      0.04909333566427241
     ],
     [
-     "sister",
+     "stories",
      0.04909333566427241
     ],
     [
-     "tells",
+     "wed",
+     0.04909333566427241
+    ],
+    [
+     "whales",
+     0.04909333566427241
+    ],
+    [
+     "recounts",
+     0.04909333566427241
+    ],
+    [
+     "migrate",
      0.04909333566427241
     ]
    ],
@@ -1119,23 +1119,15 @@
      0.08868830878853616
     ],
     [
-     "the",
-     0.07976926233796007
+     "bank",
+     0.08868830878853616
     ],
     [
-     "this",
-     0.0663678837237418
-    ],
-    [
-     "in",
-     0.06612158916046296
-    ],
-    [
-     "share",
+     "lenders",
      0.054651071777208904
     ],
     [
-     "shopping",
+     "spends",
      0.054651071777208904
     ],
     [
@@ -1143,11 +1135,19 @@
      0.054651071777208904
     ],
     [
-     "afford",
+     "owing",
      0.054651071777208904
     ],
     [
-     "owing",
+     "mortgage",
+     0.054651071777208904
+    ],
+    [
+     "landlord",
+     0.054651071777208904
+    ],
+    [
+     "savings",
      0.054651071777208904
     ]
    ]
@@ -1155,58 +1155,50 @@
   "0.1": {
    "-1": [
     [
-     "the",
-     0.09434855972006745
-    ],
-    [
-     "in",
-     0.04619794647557769
-    ],
-    [
-     "of",
-     0.03443687335218499
-    ],
-    [
      "to",
      0.03312448688641372
     ],
     [
-     "from",
-     0.028213485232697854
+     "our",
+     0.032243983123083256
     ],
     [
-     "after",
-     0.02305082104624767
+     "at",
+     0.028692088377456196
+    ],
+    [
+     "night",
+     0.02109993779743068
     ],
     [
      "his",
      0.02049434884104014
     ],
     [
-     "my",
-     0.02049434884104014
+     "train",
+     0.018711118704479543
     ],
     [
-     "their",
-     0.017778377357976223
+     "morning",
+     0.01582495334807301
     ],
     [
-     "she",
-     0.015381010952284236
+     "up",
+     0.015338502468758411
+    ],
+    [
+     "her",
+     0.015156680187106893
+    ],
+    [
+     "every",
+     0.01451335009612139
     ]
    ],
    "0": [
     [
-     "the",
-     0.10759090717948676
-    ],
-    [
      "for",
      0.061361376040755866
-    ],
-    [
-     "he",
-     0.060402242920421775
     ],
     [
      "of",
@@ -1225,69 +1217,69 @@
      0.03825797180355777
     ],
     [
-     "my",
-     0.023670471418362832
+     "broke",
+     0.01965603435931022
     ],
     [
-     "been",
-     0.020533590814758834
+     "teacher",
+     0.016648974127913302
     ],
     [
-     "had",
-     0.017715595021012977
+     "pupils",
+     0.016648974127913302
+    ],
+    [
+     "instructor",
+     0.016648974127913302
+    ],
+    [
+     "coach",
+     0.016648974127913302
     ]
    ],
    "1": [
     [
+     "her",
+     0.10900492793707124
+    ],
+    [
      "she",
      0.10447282608447689
-    ],
-    [
-     "to",
-     0.07219003708879822
-    ],
-    [
-     "the",
-     0.05535230528823684
-    ],
-    [
-     "in",
-     0.04746425587590794
     ],
     [
      "from",
      0.045090626511851195
     ],
     [
-     "of",
-     0.04002677009373605
-    ],
-    [
-     "at",
-     0.03275394803489033
+     "before",
+     0.03490050423405315
     ],
     [
      "after",
      0.02947174952730176
     ],
     [
-     "for",
-     0.02830287698493856
+     "had",
+     0.024513904622756107
     ],
     [
-     "we",
-     0.028232600776166093
+     "bread",
+     0.02303797097158206
+    ],
+    [
+     "ordered",
+     0.02303797097158206
+    ],
+    [
+     "meal",
+     0.021221130319604587
+    ],
+    [
+     "under",
+     0.019936000064366462
     ]
    ],
    "2": [
-    [
-     "the",
-     0.11112997804568378
-    ],
-    [
-     "were",
-     0.06402323983106109
-    ],
     [
      "winter",
      0.058318977945204874
@@ -1301,39 +1293,35 @@
      0.058318977945204874
     ],
     [
-     "roads",
-     0.05371977560905619
-    ],
-    [
-     "ocean",
-     0.05046656016293911
-    ],
-    [
-     "from",
-     0.0489187286810206
+     "dawn",
+     0.04795082350265587
     ],
     [
      "rained",
      0.03310293490505225
     ],
     [
+     "meteorologists",
+     0.03310293490505225
+    ],
+    [
+     "mountains",
+     0.03310293490505225
+    ],
+    [
+     "peaks",
+     0.03310293490505225
+    ],
+    [
      "mountain",
+     0.03310293490505225
+    ],
+    [
+     "river",
      0.03310293490505225
     ]
    ],
    "3": [
-    [
-     "performed",
-     0.07911489256132444
-    ],
-    [
-     "of",
-     0.0687281362462212
-    ],
-    [
-     "album",
-     0.044907082235536
-    ],
     [
      "loud",
      0.044907082235536
@@ -1347,15 +1335,27 @@
      0.044907082235536
     ],
     [
+     "van",
+     0.044907082235536
+    ],
+    [
      "sang",
      0.044907082235536
     ],
     [
-     "penned",
+     "philharmonic",
      0.044907082235536
     ],
     [
-     "music",
+     "rendition",
+     0.044907082235536
+    ],
+    [
+     "ludwig",
+     0.044907082235536
+    ],
+    [
+     "orchestra",
      0.044907082235536
     ],
     [
@@ -1365,43 +1365,43 @@
    ],
    "4": [
     [
-     "my",
-     0.17215253026473717
+     "year",
+     0.1533850246875841
     ],
     [
      "together",
      0.08649000966449875
     ],
     [
-     "dad",
+     "sibling",
      0.07966915874224435
     ],
     [
-     "brother",
-     0.07966915874224435
-    ],
-    [
-     "we",
-     0.0794939119311965
-    ],
-    [
-     "our",
-     0.07254896202693734
-    ],
-    [
-     "each",
-     0.06807428848732862
-    ],
-    [
-     "at",
-     0.04918643721849633
+     "relatives",
+     0.04909333566427241
     ],
     [
      "married",
      0.04909333566427241
     ],
     [
+     "stories",
+     0.04909333566427241
+    ],
+    [
+     "wed",
+     0.04909333566427241
+    ],
+    [
+     "whales",
+     0.04909333566427241
+    ],
+    [
      "sister",
+     0.04909333566427241
+    ],
+    [
+     "migrate",
      0.04909333566427241
     ]
    ],
@@ -1411,23 +1411,15 @@
      0.09628133151330993
     ],
     [
-     "the",
-     0.07976926233796007
+     "month",
+     0.08868830878853616
     ],
     [
-     "this",
-     0.0663678837237418
+     "bank",
+     0.08868830878853616
     ],
     [
-     "in",
-     0.06612158916046296
-    ],
-    [
-     "share",
-     0.054651071777208904
-    ],
-    [
-     "shopping",
+     "lenders",
      0.054651071777208904
     ],
     [
@@ -1439,11 +1431,19 @@
      0.054651071777208904
     ],
     [
-     "afford",
+     "owing",
      0.054651071777208904
     ],
     [
-     "owing",
+     "mortgage",
+     0.054651071777208904
+    ],
+    [
+     "landlord",
+     0.054651071777208904
+    ],
+    [
+     "savings",
      0.054651071777208904
     ]
    ]
@@ -1455,88 +1455,88 @@
    "top_n": 10,
    "selected": {
     "-1": [
-     "the",
-     "my",
-     "she",
-     "of",
-     "to",
-     "their",
-     "from",
-     "his",
+     "train",
+     "night",
+     "morning",
      "her",
-     "in"
+     "his",
+     "she",
+     "at",
+     "my",
+     "our",
+     "to"
     ],
     "0": [
-     "of",
-     "for",
-     "to",
-     "he",
-     "was",
-     "my",
-     "the",
+     "instructor",
+     "teacher",
+     "coach",
+     "broke",
      "his",
-     "is",
-     "been"
+     "of",
+     "pupils",
+     "was",
+     "for",
+     "to"
     ],
     "1": [
-     "for",
-     "of",
-     "from",
-     "to",
-     "after",
-     "the",
+     "meal",
+     "bread",
+     "her",
      "she",
-     "in",
-     "at",
-     "her"
-    ],
-    "2": [
-     "rain",
-     "rained",
-     "winter",
+     "before",
+     "after",
      "from",
-     "mountain",
-     "mountains",
-     "cold",
-     "downpour",
-     "ocean",
-     "roads"
-    ],
-    "3": [
-     "album",
-     "sang",
-     "music",
-     "melody",
-     "performed",
-     "vocalist",
-     "voices",
-     "loud",
-     "lyrics",
+     "ordered",
+     "under",
      "of"
     ],
+    "2": [
+     "rained",
+     "rain",
+     "downpour",
+     "meteorologists",
+     "mountains",
+     "mountain",
+     "winter",
+     "river",
+     "peaks",
+     "dawn"
+    ],
+    "3": [
+     "philharmonic",
+     "vocalist",
+     "orchestra",
+     "voices",
+     "sang",
+     "ludwig",
+     "rendition",
+     "melody",
+     "loud",
+     "music"
+    ],
     "4": [
+     "sibling",
+     "relatives",
      "together",
-     "sister",
-     "dad",
-     "our",
-     "my",
-     "brother",
+     "stories",
      "married",
-     "we",
-     "each",
-     "sibling"
+     "sister",
+     "wed",
+     "migrate",
+     "whales",
+     "brother"
     ],
     "5": [
-     "interest",
-     "afford",
-     "in",
+     "mortgage",
+     "bank",
+     "lenders",
      "cash",
-     "the",
-     "owing",
-     "share",
+     "savings",
+     "landlord",
+     "month",
      "spends",
-     "shopping",
-     "bank"
+     "owing",
+     "rent"
     ]
    }
   },
@@ -1545,88 +1545,88 @@
    "top_n": 10,
    "selected": {
     "-1": [
-     "the",
-     "of",
-     "she",
-     "my",
-     "to",
-     "from",
-     "in",
-     "their",
+     "train",
+     "night",
+     "her",
+     "morning",
+     "at",
      "his",
-     "after"
+     "to",
+     "our",
+     "up",
+     "every"
     ],
     "0": [
-     "of",
-     "to",
-     "for",
-     "he",
-     "was",
-     "my",
-     "the",
+     "instructor",
+     "teacher",
+     "coach",
+     "broke",
      "his",
-     "been",
-     "had"
+     "of",
+     "pupils",
+     "was",
+     "to",
+     "for"
     ],
     "1": [
-     "for",
-     "of",
-     "from",
-     "to",
-     "after",
+     "meal",
+     "bread",
+     "her",
+     "before",
      "she",
-     "the",
-     "in",
-     "at",
-     "we"
+     "ordered",
+     "from",
+     "under",
+     "after",
+     "had"
     ],
     "2": [
-     "rain",
-     "from",
-     "mountain",
-     "winter",
      "rained",
-     "roads",
-     "ocean",
-     "the",
-     "were",
-     "downpour"
+     "rain",
+     "mountains",
+     "meteorologists",
+     "downpour",
+     "winter",
+     "river",
+     "dawn",
+     "peaks",
+     "mountain"
     ],
     "3": [
-     "album",
-     "sang",
-     "music",
-     "melody",
-     "performed",
-     "loud",
-     "voices",
-     "of",
+     "philharmonic",
      "vocalist",
-     "penned"
+     "orchestra",
+     "voices",
+     "ludwig",
+     "sang",
+     "rendition",
+     "loud",
+     "melody",
+     "van"
     ],
     "4": [
-     "together",
-     "sister",
-     "our",
-     "dad",
+     "sibling",
+     "relatives",
+     "stories",
      "married",
-     "my",
-     "brother",
-     "each",
-     "at",
-     "we"
+     "together",
+     "migrate",
+     "sister",
+     "wed",
+     "whales",
+     "year"
     ],
     "5": [
-     "interest",
-     "afford",
-     "in",
+     "mortgage",
+     "bank",
+     "lenders",
+     "landlord",
+     "savings",
      "cash",
-     "the",
+     "month",
      "owing",
-     "share",
-     "this",
-     "shopping",
-     "spends"
+     "spends",
+     "interest"
     ]
    }
   },
@@ -1635,88 +1635,88 @@
    "top_n": 10,
    "selected": {
     "-1": [
-     "the",
-     "of",
-     "she",
-     "in",
-     "to",
-     "my",
-     "after",
-     "took",
+     "train",
+     "his",
+     "night",
+     "at",
+     "every",
+     "old",
      "were",
-     "from"
+     "to",
+     "up",
+     "morning"
     ],
     "0": [
-     "of",
-     "my",
-     "went",
+     "instructor",
+     "broke",
+     "teacher",
+     "coach",
+     "his",
+     "had",
+     "pupils",
      "to",
-     "was",
-     "he",
-     "for",
-     "takes",
-     "the",
-     "had"
+     "lost",
+     "of"
     ],
     "1": [
-     "for",
-     "she",
-     "from",
-     "after",
-     "the",
-     "of",
-     "to",
-     "in",
-     "take",
-     "we"
+     "meal",
+     "bread",
+     "her",
+     "before",
+     "ordered",
+     "at",
+     "had",
+     "because",
+     "sweet",
+     "from"
     ],
     "2": [
-     "rain",
-     "from",
-     "mountain",
-     "this",
+     "rained",
+     "mountains",
+     "meteorologists",
+     "dawn",
+     "oaks",
+     "winter",
+     "downpour",
+     "river",
      "roads",
-     "cold",
-     "were",
-     "up",
-     "morning",
-     "the"
+     "peaks"
     ],
     "3": [
-     "album",
-     "voices",
-     "performed",
-     "melody",
-     "sang",
-     "for",
+     "philharmonic",
+     "vocalist",
      "loud",
-     "the",
-     "penned",
-     "music"
+     "van",
+     "ludwig",
+     "rendition",
+     "voices",
+     "orchestra",
+     "lyrics",
+     "sang"
     ],
     "4": [
+     "sibling",
+     "stories",
+     "migrate",
+     "wed",
+     "whales",
      "together",
-     "sister",
-     "at",
-     "my",
-     "we",
-     "married",
+     "relatives",
      "year",
-     "each",
-     "dad",
-     "tells"
+     "married",
+     "recounts"
     ],
     "5": [
-     "interest",
-     "afford",
-     "in",
-     "this",
-     "cash",
-     "owing",
-     "the",
-     "share",
+     "mortgage",
      "month",
-     "shopping"
+     "spends",
+     "landlord",
+     "bank",
+     "owing",
+     "savings",
+     "cash",
+     "lenders",
+     "interest"
     ]
    }
   },
@@ -1725,88 +1725,88 @@
    "top_n": 10,
    "selected": {
     "-1": [
-     "the",
-     "has",
-     "morning",
-     "on",
-     "old",
      "train",
+     "his",
+     "night",
+     "has",
+     "up",
+     "year",
      "every",
-     "and",
      "were",
-     "from"
+     "took",
+     "to"
     ],
     "0": [
-     "of",
-     "teacher",
-     "went",
-     "too",
-     "lost",
-     "that",
+     "instructor",
+     "broke",
+     "our",
+     "hundred",
      "found",
-     "his",
-     "takes",
-     "out"
+     "pupils",
+     "has",
+     "lost",
+     "too",
+     "into"
     ],
     "1": [
-     "for",
-     "ordered",
-     "under",
-     "than",
-     "bread",
-     "she",
+     "meal",
+     "them",
+     "before",
+     "off",
+     "enough",
      "sweet",
-     "left",
-     "take",
-     "was"
+     "ordered",
+     "because",
+     "had",
+     "under"
     ],
     "2": [
-     "rain",
-     "and",
-     "powerful",
-     "up",
-     "riders",
+     "rained",
      "peaks",
      "oaks",
-     "the",
+     "riders",
      "dawn",
-     "long"
+     "all",
+     "meteorologists",
+     "mild",
+     "cold",
+     "at"
     ],
     "3": [
-     "album",
-     "repeat",
      "philharmonic",
-     "voices",
-     "was",
-     "sacred",
-     "this",
-     "ludwig",
+     "repeat",
      "van",
-     "live"
+     "lyrics",
+     "ludwig",
+     "sacred",
+     "played",
+     "volume",
+     "voices",
+     "painful"
     ],
     "4": [
-     "together",
-     "tenth",
-     "tells",
-     "spring",
+     "sibling",
      "migrate",
+     "recounts",
+     "stories",
+     "year",
+     "whales",
+     "shared",
      "usual",
-     "at",
-     "my",
-     "male",
-     "recounts"
+     "wed",
+     "separated"
     ],
     "5": [
-     "interest",
-     "landlord",
-     "once",
-     "outfits",
-     "isn",
+     "mortgage",
+     "weeks",
      "penny",
-     "leaves",
-     "the",
-     "month",
-     "news"
+     "spends",
+     "isn",
+     "out",
+     "landlord",
+     "owing",
+     "his",
+     "outfits"
     ]
    }
   },
@@ -1815,88 +1815,88 @@
    "top_n": 10,
    "selected": {
     "-1": [
-     "the",
-     "has",
-     "morning",
      "train",
-     "on",
-     "old",
-     "every",
+     "has",
+     "their",
+     "year",
+     "morning",
+     "up",
+     "all",
      "and",
-     "were",
-     "from"
+     "took",
+     "an"
     ],
     "0": [
-     "of",
      "instructor",
-     "lost",
-     "pupils",
-     "broke",
-     "too",
+     "has",
+     "out",
      "found",
+     "broke",
+     "pupils",
+     "our",
      "hundred",
-     "that",
-     "went"
+     "too",
+     "lost"
     ],
     "1": [
-     "for",
-     "bread",
-     "ordered",
+     "meal",
+     "that",
      "under",
+     "left",
+     "her",
+     "because",
+     "every",
      "sweet",
-     "than",
-     "off",
-     "it",
-     "take",
-     "was"
+     "ordered",
+     "take"
     ],
     "2": [
-     "rain",
+     "rained",
+     "this",
+     "oaks",
+     "powerful",
+     "dawn",
+     "pedalled",
      "has",
      "at",
      "mild",
-     "pedalled",
-     "peaks",
-     "oaks",
-     "all",
-     "powerful",
-     "dawn"
+     "mountain"
     ],
     "3": [
-     "album",
-     "repeat",
      "philharmonic",
-     "sacred",
-     "was",
+     "painful",
      "van",
-     "ludwig",
-     "tune",
+     "repeat",
+     "sang",
+     "sacred",
      "this",
-     "live"
+     "ludwig",
+     "volume",
+     "words"
     ],
     "4": [
-     "together",
+     "sibling",
+     "and",
      "migrate",
-     "tenth",
-     "spring",
-     "tells",
-     "usual",
      "recounts",
+     "spring",
+     "tenth",
      "whales",
-     "wed",
-     "male"
+     "stories",
+     "shared",
+     "usual"
     ],
     "5": [
-     "interest",
-     "outfits",
-     "landlord",
+     "mortgage",
+     "leaves",
      "isn",
      "weeks",
-     "leaves",
      "penny",
-     "plunged",
-     "there",
-     "news"
+     "outfits",
+     "share",
+     "out",
+     "his",
+     "plunged"
     ]
    }
   }

@@ -29,13 +29,6 @@
 //!
 //! # Differences from BERTopic, and why
 //!
-//! - Ties at the candidate cut. BERTopic takes the top `nr_candidate_words` with NumPy's
-//!   `argpartition`, whose choice among words tied at the cut depends on NumPy's
-//!   internal order and on how SciPy stored the matrix. [`KeyBertInspired::candidate_words`]
-//!   breaks ties by column instead. On `pipeline.json` that changes the candidates of
-//!   topics -1, 0 and 1, and so their top words; the other four topics are unchanged.
-//!   Pass BERTopic's candidates to [`KeyBertInspired::extract_with_candidates`] to
-//!   reproduce it exactly.
 //! - Ties at the cut, for the candidates (top 100) and for MMR's base (top 30). BERTopic
 //!   breaks ties with NumPy's `argpartition`, whose choice depends on NumPy's internal order
 //!   and on how SciPy stored the matrix. [`KeyBertInspired::candidate_words`] breaks ties by

@@ -3,17 +3,12 @@
 Run from the repository root:  .venv/bin/python -P pyref/bertopic-represent.py
 (-P keeps a pyref/bertopic.py in the same folder from shadowing the bertopic package.)
 
-No neural model is loaded. The documents, vocabulary and their embeddings come from
-fixtures/shared/, and BERTopic's KeyBERTInspired and MaximalMarginalRelevance run
-against a lookup embedder over those tables. Two stand-ins, both recorded in the
-fixtures so the Rust tests use the same ones:
-
-- the empty string "" (KeyBERTInspired pads candidate lists with it when a topic has
-  fewer than 100 words; its embedding is not in the fixtures) embeds to zeros, so its
-  similarity is 0 and it never reaches a topic's top words, as in pipeline.json;
-- a space-joined string of words (MaximalMarginalRelevance embeds each topic's words
-  joined into one string; that embedding is not in the fixtures) embeds to the mean
-  of its words' embeddings.
+No neural model is loaded. The documents, the vocabulary and the strings BERTopic
+embeds beyond them (the empty string, and each topic's base words joined by spaces) all
+come from fixtures/shared/ with the embeddings the model returned during the shared fit
+(see pyref/make_embedded_strings.py). BERTopic's KeyBERTInspired and
+MaximalMarginalRelevance run against a lookup embedder over those tables, and any other
+string is an error.
 
 Writes, under fixtures/bertopic-represent/:
   rng.json              numpy's RandomState(42).choice draws, and the unique documents
@@ -58,6 +53,8 @@ def load():
     assert pipe["docs"] == docs and pipe["vocabulary"] == vocab
     table = {d: D[i] for i, d in enumerate(docs)}
     table.update({w: W[i] for i, w in enumerate(vocab)})
+    strings_meta, S = read_matrix("embedded_strings.json", "embeddings")
+    table.update({t: S[i] for i, t in enumerate(strings_meta["strings"])})
     return pipe, docs, vocab, D, table
 
 
@@ -69,14 +66,9 @@ class Lookup:
         self.dim = dim
 
     def _one(self, text):
-        if text in self.table:
-            return self.table[text]
-        if text == "":
-            return np.zeros(self.dim, dtype=np.float32)
-        words = text.split()
-        if len(words) > 1 and all(w in self.table for w in words):
-            return np.mean([self.table[w] for w in words], axis=0).astype(np.float32)
-        raise KeyError(f"no embedding for {text!r}")
+        if text not in self.table:
+            raise KeyError(f"no embedding for {text!r}")
+        return self.table[text]
 
     def embed_documents(self, documents, verbose=False):
         return np.stack([self._one(t) for t in documents])
@@ -200,7 +192,7 @@ def main():
         rep = MaximalMarginalRelevance(diversity=diversity)
         out = rep.extract_topics(tm, documents, c_tf_idf, base)
         mmr_out["diversity"][str(diversity)] = {str(k): [[w, float(s)] for w, s in out[k]] for k in topic_ids}
-    # mmr() on its own, with the stand-in topic embedding for each topic's 30 words.
+    # mmr() on its own, with each topic's joined 30 words embedded as BERTopic embedded them.
     embedder = Lookup(table, D.shape[1])
     for diversity in [0.0, 0.1, 0.3, 0.7, 1.0]:
         per_topic = {}
