@@ -6,7 +6,12 @@ version = 4
 name = "bertopic"
 version = "0.1.0"
 dependencies = [
+ "bertopic-cluster",
  "bertopic-core",
+ "bertopic-ctfidf",
+ "bertopic-embed",
+ "bertopic-reduce",
+ "bertopic-represent",
  "serde",
  "serde_json",
 ]
