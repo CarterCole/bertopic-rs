@@ -1,0 +1,9 @@
+/target
+/.venv
+/out
+/scratch/
+__pycache__/
+*.log
+*.tmp
+*~
+.DS_Store
