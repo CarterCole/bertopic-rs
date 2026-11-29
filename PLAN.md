@@ -43,6 +43,9 @@ already written; every unit builds against its traits.
   sentences, in `docs` order.
 - `vocab_embeddings.json` + `.f32`: the same model's embeddings of the 1068
   vocabulary words.
+- `embedded_strings.json` + `.f32` (from `pyref/make_embedded_strings.py`): the
+  other strings BERTopic embedded during that fit, with their embeddings: the empty
+  string and each topic's 30 words joined with spaces, which MMR embeds.
 - `pipeline.json`: Python BERTopic fitted on those 240 documents with those
   embeddings (`umap_model=UMAP(n_neighbors=15, n_components=5, min_dist=0.0,
   metric="cosine", random_state=42)`, `HDBSCAN(min_cluster_size=10)`,
