@@ -338,7 +338,7 @@ impl BERTopic {
 
     /// BERTopic's `language` check: text is only reduced to ASCII when there is no
     /// embedder and the language is English.
-    fn english(&self) -> bool {
+    pub(crate) fn english(&self) -> bool {
         self.stages.embedder.is_none() && self.params.language == "english"
     }
 
@@ -688,7 +688,7 @@ impl BERTopic {
 }
 
 /// Apply each representation in turn to the words (BERTopic's chain).
-fn run_chain(chain: &[Box<dyn Representation>], ctx: &TopicContext<'_>, words: TopicWords) -> Result<TopicWords> {
+pub(crate) fn run_chain(chain: &[Box<dyn Representation>], ctx: &TopicContext<'_>, words: TopicWords) -> Result<TopicWords> {
     let mut current = words;
     for stage in chain {
         current = stage.extract(ctx, &current)?;
@@ -882,7 +882,7 @@ fn keyword_embeddings(embedder: &dyn Embedder, words: &TopicWords, top_n: usize)
 
 /// The topic vectors used to decide which topics to merge: the c-TF-IDF rows if
 /// `use_ctfidf` (or there are no topic embeddings), else the topic embeddings.
-fn topic_representation(f: &Fitted, use_ctfidf: bool) -> Vec<Vec<f64>> {
+pub(crate) fn topic_representation(f: &Fitted, use_ctfidf: bool) -> Vec<Vec<f64>> {
     match (&f.topic_embeddings, use_ctfidf) {
         (Some(e), false) => (0..e.rows()).map(|r| e.row(r).iter().map(|v| *v as f64).collect()).collect(),
         _ => (0..f.c_tf_idf.rows())

@@ -181,6 +181,41 @@ def main():
     out["approximate_distribution_padded"] = dense(dist)
 
     (OUT / "methods.json").write_text(json.dumps(out))
+
+    # The topic hierarchy (hierarchical_topics, get_topic_tree) on the same fit. The
+    # linkage is BERTopic's: Ward on the condensed 1 - cosine distances of the c-TF-IDF
+    # rows, with and without optimal_ordering, which the table is built from.
+    from scipy.cluster import hierarchy as sch
+    from scipy.spatial.distance import squareform
+    from sklearn.metrics.pairwise import cosine_similarity
+
+    embeddings = tm.c_tf_idf_[outliers:]
+    distance = 1 - cosine_similarity(embeddings)
+    np.fill_diagonal(distance, 0)
+    condensed = squareform(distance)
+    hier = tm.hierarchical_topics(docs)
+    records = []
+    for _, row in hier.iterrows():
+        records.append({
+            "Parent_ID": int(row["Parent_ID"]),
+            "Parent_Name": row["Parent_Name"],
+            "Topics": [int(t) for t in row["Topics"]],
+            "Child_Left_ID": int(row["Child_Left_ID"]),
+            "Child_Left_Name": row["Child_Left_Name"],
+            "Child_Right_ID": int(row["Child_Right_ID"]),
+            "Child_Right_Name": row["Child_Right_Name"],
+            "Distance": float(row["Distance"]),
+        })
+    hierarchy = {
+        "distance_condensed": [float(x) for x in condensed],
+        "linkage_plain": [[float(x) for x in r] for r in sch.linkage(condensed, "ward")],
+        "linkage_optimal": [[float(x) for x in r] for r in sch.linkage(condensed, "ward", optimal_ordering=True)],
+        "table": records,
+        "tree": BERTopic.get_topic_tree(hier),
+        "tree_tight": BERTopic.get_topic_tree(hier, tight_layout=True),
+        "tree_max_distance": BERTopic.get_topic_tree(hier, max_distance=0.85),
+    }
+    (OUT / "hierarchy.json").write_text(json.dumps(hierarchy))
     print(f"{len(docs)} docs, {len(topic_ids)} topics; reduce_4 -> {len(set(out['reduce_4']['topics']))} topics")
     print("auto topics:", len(set(out["reduce_auto"]["topics"])))
 

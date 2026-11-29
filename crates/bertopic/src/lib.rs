@@ -21,7 +21,9 @@
 //! padding), `transform` before and after reduction, `find_topics`, `reduce_topics` to
 //! a fixed count (including the keyword vectors when the count does not shrink) and to
 //! `"auto"` (where HDBSCAN found no clusters), and `reduce_outliers` with the
-//! distribution, c-TF-IDF and embedding strategies.
+//! distribution, c-TF-IDF and embedding strategies, and the topic hierarchy: Ward's
+//! merge distances, merge tree, merged-topic names, and the table and tree text
+//! (`get_topic_tree`, which prints BERTopic's text for BERTopic's own table).
 //!
 //! # Differences from Python
 //!
@@ -39,6 +41,15 @@
 //!   new defaults, so a previous n-gram range or weighting setting stays unless a new
 //!   stage is passed. It also keeps the topic embeddings and representative documents
 //!   as they were, which is what BERTopic's code does in effect.
+//! - Child placement in the hierarchy. BERTopic's `optimal_ordering=True` (scipy) is not
+//!   always the cheapest leaf order: it is not on random data, and it is not on the
+//!   fixture, where it places the two leaves of merge 6 the other way round from the
+//!   cheapest order. Here the placement is the cheapest order (an exact dynamic program,
+//!   checked against brute force), so the table's children, and the tree text, differ in
+//!   that merge. The distances, merges and names agree.
+//! - `hierarchical_topics` takes no custom linkage or distance function, and needs topic
+//!   ids `0..n` (outlier excluded). Tied merge distances keep their exact values, where
+//!   BERTopic adds up to 1e-7 random noise to them.
 //! - `reduce_outliers` with the distribution and c-TF-IDF strategies gives the topic id
 //!   the best match has, where BERTopic gives its position; the two agree whenever the
 //!   topic ids are contiguous, as they are after fitting or reducing.
@@ -59,6 +70,7 @@
 #![warn(missing_docs)]
 
 mod distribution;
+mod hierarchy;
 mod linkage;
 mod model;
 mod outliers;
@@ -67,6 +79,7 @@ mod text;
 
 pub use bertopic_core::{Clusterer, Embedder, Reducer, Representation, TopicWords, Vectorizer, Weighting};
 pub use distribution::DistributionOptions;
+pub use hierarchy::HierarchyRow;
 pub use model::{BERTopic, DocumentInfo, NrTopics, Params, RepresentationModel, Stages, TopicInfo, UpdateOptions};
 pub use outliers::OutlierStrategy;
 pub use text::default_tokenize;
