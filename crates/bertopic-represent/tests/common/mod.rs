@@ -2,12 +2,10 @@
 //! embedder over its embedding tables, and helpers to compare against the Python outputs
 //! in `fixtures/bertopic-represent/`.
 //!
-//! The lookup embedder stands in for the embedding model. It answers the empty string
-//! with zeros (BERTopic embeds the empty word that pads short candidate lists; that
-//! embedding is not in the fixtures, and zeros keep it out of the top words, as in
-//! `pipeline.json`), and a string of space-separated known words with the mean of their
-//! embeddings (BERTopic's embedding of a topic's joined words; the same stand-in the
-//! Python reference uses).
+//! The lookup holds the documents, the vocabulary, and the strings BERTopic embeds beyond
+//! them during the shared fit (`fixtures/shared/embedded_strings.json`: the empty string,
+//! and each topic's base words joined by spaces), each with the embedding the model
+//! returned. It answers nothing else, so a string the fixtures lack is an error.
 
 #![allow(dead_code)]
 
@@ -24,23 +22,7 @@ pub struct Lookup {
 
 impl Lookup {
     fn one(&self, text: &str) -> Result<Vec<f32>> {
-        if let Some(vector) = self.table.get(text) {
-            return Ok(vector.clone());
-        }
-        if text.is_empty() {
-            return Ok(vec![0.0; self.dim]);
-        }
-        let words: Vec<&str> = text.split(' ').collect();
-        if words.len() > 1 && words.iter().all(|w| self.table.contains_key(*w)) {
-            let mut sum = vec![0f64; self.dim];
-            for word in &words {
-                for (s, &v) in sum.iter_mut().zip(&self.table[*word]) {
-                    *s += f64::from(v);
-                }
-            }
-            return Ok(sum.iter().map(|s| (s / words.len() as f64) as f32).collect());
-        }
-        Err(Error::Other(format!("no embedding for {text:?}")))
+        self.table.get(text).cloned().ok_or_else(|| Error::Other(format!("no embedding for {text:?} in the fixtures")))
     }
 }
 
@@ -80,12 +62,20 @@ impl Corpus {
         let word_embeddings = load_matrix_fixture("shared/vocab_embeddings.json", "embeddings").unwrap();
         let dim = doc_embeddings.cols();
 
+        let strings_fixture: Value = load_fixture("shared/embedded_strings.json").unwrap();
+        let strings: Vec<String> = serde_json::from_value(strings_fixture["strings"].clone()).unwrap();
+        let string_embeddings = load_matrix_fixture("shared/embedded_strings.json", "embeddings").unwrap();
+        assert_eq!(strings.len(), string_embeddings.rows());
+
         let mut table = HashMap::new();
         for (i, doc) in docs.iter().enumerate() {
             table.insert(doc.clone(), doc_embeddings.row(i).to_vec());
         }
         for (i, word) in vocab.iter().enumerate() {
             table.insert(word.clone(), word_embeddings.row(i).to_vec());
+        }
+        for (i, text) in strings.iter().enumerate() {
+            table.insert(text.clone(), string_embeddings.row(i).to_vec());
         }
         Corpus { docs, doc_topics, topic_ids, c_tf_idf, vocab, doc_embeddings, lookup: Lookup { table, dim }, pipeline }
     }

@@ -5,7 +5,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use bertopic_core::{Representation, TopicWords};
+use bertopic_core::{Representation, Topic, TopicWords};
 use bertopic_represent::rng::{Mt19937, choice_with_replacement};
 use bertopic_represent::{Chain, KeyBertInspired, MaximalMarginalRelevance, mmr, representative_docs};
 use common::{Corpus, assert_topic_words, candidates_of, fixture, topic_words_of};
@@ -164,15 +164,24 @@ fn mmr_class_matches_bertopic_on_bertopics_candidates() {
     }
 }
 
+/// A stage that keeps the first `n` words of each topic: a stand-in for a later stage
+/// that needs no embeddings, so the chain test does not depend on the fixtures.
+struct FirstWords(usize);
+
+impl Representation for FirstWords {
+    fn extract(&self, _ctx: &bertopic_core::TopicContext<'_>, current: &TopicWords) -> bertopic_core::Result<TopicWords> {
+        Ok(current.iter().map(|(&topic, words)| (topic, words.iter().take(self.0).cloned().collect())).collect())
+    }
+}
+
 #[test]
 fn chain_applies_its_stages_in_order() {
     let corpus = Corpus::load();
     let base = topic_words_of(&fixture("bertopic-represent/mmr.json")["base_words"]);
     let first = MaximalMarginalRelevance { diversity: 0.3, top_n_words: 10 };
-    let second = MaximalMarginalRelevance { diversity: 0.1, top_n_words: 5 };
-    let chain = Chain::new(vec![Box::new(first.clone()), Box::new(second.clone())]);
+    let chain = Chain::new(vec![Box::new(first.clone()), Box::new(FirstWords(5))]);
     corpus.with_ctx(false, |ctx| {
-        let stepwise = second.extract(ctx, &first.extract(ctx, &base).unwrap()).unwrap();
+        let stepwise = FirstWords(5).extract(ctx, &first.extract(ctx, &base).unwrap()).unwrap();
         let chained = chain.extract(ctx, &base).unwrap();
         assert_eq!(chained, stepwise);
         assert!(chained.values().all(|words| words.len() == 5));
@@ -256,4 +265,56 @@ fn main_words_have_the_top_scores_of_the_candidates() {
             assert!((g - w).abs() <= 1e-12, "topic {topic}: score {g} vs {w}");
         }
     }
+}
+
+#[test]
+fn mmr_words_match_pipeline() {
+    let corpus = Corpus::load();
+    let base = topic_words_of(&fixture("bertopic-represent/mmr.json")["base_words"]);
+    let model = MaximalMarginalRelevance { diversity: 0.3, top_n_words: 10 };
+    let got = corpus.with_ctx(false, |ctx| model.extract(ctx, &base).unwrap());
+    assert_topic_words(&got, &corpus.pipeline["topic_words"]["MMR"], SCORE_TOL, "pipeline MMR");
+}
+
+#[test]
+fn base_words_differ_from_bertopic_only_by_ties_at_the_cut() {
+    // MMR's input is BERTopic's top 30 words per topic. Under the default tie rule the set
+    // of 30 can differ from BERTopic's, and only by swapping words of equal c-TF-IDF score.
+    let corpus = Corpus::load();
+    let index = corpus.word_index();
+    let base = topic_words_of(&fixture("bertopic-represent/mmr.json")["base_words"]);
+    let ours = corpus.with_ctx(false, |ctx| KeyBertInspired::default().candidate_words(ctx).unwrap());
+    let mut differing = Vec::new();
+    for (row, topic) in corpus.topic_ids.iter().enumerate() {
+        let theirs: BTreeSet<&str> = base[topic].iter().map(|(w, _)| w.as_str()).collect();
+        let mine: BTreeSet<&str> = ours[topic].iter().take(30).map(String::as_str).collect();
+        let score = |word: &str| corpus.c_tf_idf.get(row, index[word]);
+        let mut only_bertopic: Vec<f64> = theirs.difference(&mine).map(|w| score(w)).collect();
+        let mut only_ours: Vec<f64> = mine.difference(&theirs).map(|w| score(w)).collect();
+        only_bertopic.sort_by(f64::total_cmp);
+        only_ours.sort_by(f64::total_cmp);
+        assert_eq!(only_bertopic, only_ours, "topic {topic}: base words differ beyond ties at the cut");
+        if !only_bertopic.is_empty() {
+            differing.push(*topic);
+        }
+    }
+    assert_eq!(differing, vec![0, 2, 3, 4, 5], "topics whose base 30 differs under the default rule");
+}
+
+#[test]
+fn keybert_words_differ_from_pipeline_only_where_documented() {
+    // With the default tie rule, KeyBERT's top words change for topics -1, 0 and 1 only.
+    let corpus = Corpus::load();
+    let got = corpus.with_ctx(false, |ctx| KeyBertInspired::default().refine(ctx).unwrap());
+    let want = topic_words_of(&corpus.pipeline["topic_words"]["KeyBERT"]);
+    let differing: Vec<Topic> = got
+        .iter()
+        .filter(|(topic, words)| {
+            let got_words: Vec<&str> = words.iter().map(|(w, _)| w.as_str()).collect();
+            let want_words: Vec<&str> = want[topic].iter().map(|(w, _)| w.as_str()).collect();
+            got_words != want_words
+        })
+        .map(|(&topic, _)| topic)
+        .collect();
+    assert_eq!(differing, vec![-1, 0, 1]);
 }

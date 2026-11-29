@@ -24,8 +24,8 @@
 //! - Representative documents: the unique draws and the chosen documents match BERTopic's
 //!   for the default and the second parameter set.
 //! - MaximalMarginalRelevance: `mmr()` matches BERTopic's for diversities 0, 0.1, 0.3, 0.7
-//!   and 1. The class matches BERTopic's output for 0.1 and 0.3 when both use the same
-//!   joined-words embedding (see below).
+//!   and 1. The class reproduces `pipeline.json`'s MMR words, in order, with scores within
+//!   1e-5, when given BERTopic's base 30 words per topic.
 //!
 //! # Differences from BERTopic, and why
 //!
@@ -36,16 +36,20 @@
 //!   topics -1, 0 and 1, and so their top words; the other four topics are unchanged.
 //!   Pass BERTopic's candidates to [`KeyBertInspired::extract_with_candidates`] to
 //!   reproduce it exactly.
-//! - The empty word. BERTopic pads a topic's candidate words with empty strings when it has
-//!   fewer non-zero terms than `nr_candidate_words`, and embeds them. Their embedding is
-//!   not in the fixtures, so the tests embed them as zeros, which gives them similarity 0.
-//!   `pipeline.json` has no empty word among any topic's top words, and zeros reproduce
-//!   that. Whether the real embedding would also stay out is not checked here.
-//! - The joined-words embedding. MaximalMarginalRelevance embeds each topic's words joined
-//!   by spaces. That embedding is not in `fixtures/shared/`, so the parity tests use a
-//!   stand-in: the mean of the words' embeddings. Full parity needs the real embedding of
-//!   each topic's joined words, written by the model run that produced
-//!   `fixtures/shared/`.
+//! - Ties at the cut, for the candidates (top 100) and for MMR's base (top 30). BERTopic
+//!   breaks ties with NumPy's `argpartition`, whose choice depends on NumPy's internal order
+//!   and on how SciPy stored the matrix. [`KeyBertInspired::candidate_words`] breaks ties by
+//!   weight, then by ascending vocabulary index. Under that rule, on `pipeline.json`:
+//!   - the candidates differ for topics -1, 0 and 1, so KeyBERT's top words change for those
+//!     three (topics 2, 3, 4 and 5 are unchanged);
+//!   - the top-30 base differs for topics 0, 2, 3, 4 and 5, so MMR's input differs there.
+//!     Each difference swaps words of exactly equal c-TF-IDF score.
+//!   Pass BERTopic's candidates to [`KeyBertInspired::extract_with_candidates`] to reproduce
+//!   KeyBERT exactly. MMR on the differing bases needs embeddings of their joined words,
+//!   which the fixtures do not hold, so those topics are not checked end to end.
+//! - The empty word and the joined words are embedded from
+//!   `fixtures/shared/embedded_strings.json`, the embeddings BERTopic returned during the
+//!   shared fit. The tests fail on any other string.
 //! - Representative document order. BERTopic returns them in `argpartition` order; here
 //!   they are most similar first. The embeddings they average are the same, so
 //!   KeyBERTInspired's output does not depend on the order.
