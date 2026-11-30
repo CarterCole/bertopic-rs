@@ -45,6 +45,39 @@ find topics at adjusted Rand index 0.44 against Python BERTopic's, in 1.7 s. Tha
 UMAP seed (42, a below-average one for the Rust UMAP); averaged over seeds, the UMAP stage
 alone gives 0.56, as umap-learn's own output does (see the reduce row).
 
+### Benchmark: 20 Newsgroups
+
+The Rust and Python pipelines with BERTopic's default stages (UMAP 15 neighbours, 5
+components, min_dist 0, cosine; HDBSCAN min cluster size 10; CountVectorizer with English
+stop words; c-TF-IDF), from the same all-MiniLM-L6-v2 embeddings, scored by one script:
+
+20 Newsgroups, 18331 documents, 20 labels; mean ± sd over seeds (n per row in brackets)
+
+| run | topics | outliers | NPMI | diversity | NMI | ARI | NMI (assigned) | fit (s) |
+|---|---|---|---|---|---|---|---|---|
+| python (3) | 216 ± 2 | 37% ± 0% | 0.105 ± 0.004 | 0.82 ± 0.01 | 0.436 ± 0.001 | 0.083 ± 0.001 | 0.578 ± 0.003 | 20.7 ± 1.1 |
+| rust on python umap (3) | 217 ± 4 | 37% ± 1% | 0.106 ± 0.002 | 0.82 ± 0.01 | 0.437 ± 0.007 | 0.084 ± 0.007 | 0.577 ± 0.006 | 0.9 ± 0.0 |
+| rust (3) | 222 ± 8 | 37% ± 2% | 0.103 ± 0.004 | 0.82 ± 0.00 | 0.434 ± 0.007 | 0.079 ± 0.008 | 0.577 ± 0.005 | 8.4 ± 0.1 |
+
+The Rust topics are as coherent and as close to the newsgroup labels as Python's, within
+the spread between seeds, and the fit is about 2.5x faster. Python's UMAP runs
+single-threaded when given a seed (`random_state`), as here; ours is seeded and parallel.
+ARI is low for both because about 216 topics are scored against 20 labels. The middle
+row starts our stages from Python's UMAP output, so it isolates UMAP. Before the UMAP's
+SGD sampled edges as umap-learn's does (which closed the 240-sentence gap; see the reduce
+row), the Rust row was already within the seed spread here: NPMI 0.104 ± 0.003, NMI
+0.439 ± 0.003, ARI 0.083 ± 0.002, 36% outliers, in 6.7 s. Sampling every edge from both
+ends, as umap-learn does, costs the 1.7 s difference.
+
+Reproduce (data from `SetFit/20_newsgroups`; outputs go beside it, outside git):
+
+```bash
+.venv/bin/python -I pyref/bench_newsgroups.py prepare /path/to/20newsgroups
+.venv/bin/python -I pyref/bench_newsgroups.py fit 0 /path/to/20newsgroups
+cargo run --release -p bertopic --example newsgroups -- /path/to/20newsgroups/derived 0 rust
+.venv/bin/python -I pyref/bench_score.py /path/to/20newsgroups/derived
+```
+
 Known gaps:
 - **UMAP random streams.** The UMAP layout matches umap-learn's algorithm, but its
   random draws come from its own generator, so a seed gives a different (equally good)
