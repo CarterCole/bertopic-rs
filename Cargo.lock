@@ -125,6 +125,7 @@ name = "bertopic-reduce"
 version = "0.1.0"
 dependencies = [
  "bertopic-core",
+ "rune-umap",
  "serde",
  "serde_json",
 ]
@@ -1624,6 +1625,25 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rune-ml-core"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79fe0deacdae09b3f327ee4fe0ecc0b41468863c715ab58165afab623352ea05"
+dependencies = [
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rune-umap"
+version = "0.2.2"
+dependencies = [
+ "rayon",
+ "rune-ml-core",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

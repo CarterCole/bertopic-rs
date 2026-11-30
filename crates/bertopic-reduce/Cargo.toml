@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 bertopic-core.workspace = true
+rune-umap = { path = "vendor/rune-umap" }
 
 [dev-dependencies]
 serde.workspace = true

@@ -1,0 +1,22 @@
+# Vendored copy of rune-umap 0.2.2 (MIT), patched for bertopic-reduce. See README.md.
+[package]
+name = "rune-umap"
+version = "0.2.2"
+edition = "2024"
+rust-version = "1.88"
+description = "UMAP dimensionality reduction (vendored and patched for bertopic-reduce)"
+license = "MIT"
+repository = "https://github.com/alexile/runes"
+publish = false
+
+[lib]
+name = "rune_umap"
+path = "src/lib.rs"
+
+[dependencies]
+rayon = "1"
+rune-ml-core = { version = "0.1.1", features = ["rayon"] }
+thiserror = "2.0.17"
+
+[lints.clippy]
+dbg_macro = "deny"
