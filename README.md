@@ -33,7 +33,7 @@ Every stage is checked against the Python original on `fixtures/`:
 |---|---|
 | `bertopic-ctfidf` | vocabulary and counts exact against scikit-learn; c-TF-IDF within 2e-16 |
 | `bertopic-embed` | all-MiniLM-L6-v2 embeddings at cosine 1.0000 (max abs diff 2.5e-7) |
-| `bertopic-reduce` | UMAP via a patched, vendored rune-umap: 15-NN overlap 0.84 with umap-learn, trustworthiness 0.90 (umap-learn 0.91); `transform` matches umap-learn's placement; PCA at f32 precision |
+| `bertopic-reduce` | UMAP via a patched, vendored rune-umap: fuzzy graph edge for edge (weights within 4e-7), spectral initialisation within 1.3e-4 rad of scipy's eigenvectors, 15-NN overlap 0.88 with umap-learn's output, trustworthiness 0.91 (umap-learn 0.91), HDBSCAN on it agrees with BERTopic's topics as well as on umap-learn's own (mean ARI 0.56 against 0.58 over 49 seeds, within noise); `transform` matches umap-learn's placement; PCA at f32 precision |
 | `bertopic-cluster` | HDBSCAN on hdbscan's own tree: labels identical, probabilities within 1e-12; end to end ARI 0.997 (tied MST edges); `approximate_predict` the same partition |
 | `bertopic-represent` | KeyBERTInspired and MMR words and order exact given BERTopic's candidates, scores within 1e-5 |
 | `bertopic-eval` | gensim coherence (`c_npmi`, `c_v`, `u_mass`, `c_uci`), diversity, NMI, ARI within 2.1e-14 |
@@ -41,7 +41,9 @@ Every stage is checked against the Python original on `fixtures/`:
 | `hlda` | the sampler matches exact posteriors on enumerable corpora; recovers planted trees in 19 of 20 seeds |
 
 End to end (`crates/bertopic/tests/e2e.rs`), the real stages on the 240 shared sentences
-find topics at adjusted Rand index 0.48 against Python BERTopic's, in 2.5 s.
+find topics at adjusted Rand index 0.44 against Python BERTopic's, in 1.7 s. That is one
+UMAP seed (42, a below-average one for the Rust UMAP); averaged over seeds, the UMAP stage
+alone gives 0.56, as umap-learn's own output does (see the reduce row).
 
 ### Benchmark: 20 Newsgroups
 
@@ -55,14 +57,17 @@ stop words; c-TF-IDF), from the same all-MiniLM-L6-v2 embeddings, scored by one 
 |---|---|---|---|---|---|---|---|---|
 | python (3) | 216 ± 2 | 37% ± 0% | 0.105 ± 0.004 | 0.82 ± 0.01 | 0.436 ± 0.001 | 0.083 ± 0.001 | 0.578 ± 0.003 | 20.7 ± 1.1 |
 | rust on python umap (3) | 217 ± 4 | 37% ± 1% | 0.106 ± 0.002 | 0.82 ± 0.01 | 0.437 ± 0.007 | 0.084 ± 0.007 | 0.577 ± 0.006 | 0.9 ± 0.0 |
-| rust (3) | 218 ± 9 | 36% ± 1% | 0.104 ± 0.003 | 0.82 ± 0.01 | 0.439 ± 0.003 | 0.083 ± 0.002 | 0.579 ± 0.003 | 6.7 ± 0.1 |
+| rust (3) | 222 ± 8 | 37% ± 2% | 0.103 ± 0.004 | 0.82 ± 0.00 | 0.434 ± 0.007 | 0.079 ± 0.008 | 0.577 ± 0.005 | 8.4 ± 0.1 |
 
 The Rust topics are as coherent and as close to the newsgroup labels as Python's, within
-the spread between seeds, and the fit is about 3x faster. Python's UMAP runs
+the spread between seeds, and the fit is about 2.5x faster. Python's UMAP runs
 single-threaded when given a seed (`random_state`), as here; ours is seeded and parallel.
 ARI is low for both because about 216 topics are scored against 20 labels. The middle
-row starts our stages from Python's UMAP output, so it isolates UMAP: the 240-sentence
-gap below doesn't show up in topic quality at this size.
+row starts our stages from Python's UMAP output, so it isolates UMAP. Before the UMAP's
+SGD sampled edges as umap-learn's does (which closed the 240-sentence gap; see the reduce
+row), the Rust row was already within the seed spread here: NPMI 0.104 ± 0.003, NMI
+0.439 ± 0.003, ARI 0.083 ± 0.002, 36% outliers, in 6.7 s. Sampling every edge from both
+ends, as umap-learn does, costs the 1.7 s difference.
 
 Reproduce (data from `SetFit/20_newsgroups`; outputs go beside it, outside git):
 
@@ -74,10 +79,12 @@ cargo run --release -p bertopic --example newsgroups -- /path/to/20newsgroups/de
 ```
 
 Known gaps:
-- **UMAP structure on small inputs.** On the 240 shared sentences, HDBSCAN on our UMAP
-  output agrees with BERTopic's topics at a mean ARI of 0.44 over seeds, against 0.59 for
-  umap-learn's own output. The likely cause is the spectral initialisation. It does not
-  show in the 20 Newsgroups benchmark above.
+- **UMAP random streams.** The UMAP layout matches umap-learn's algorithm, but its
+  random draws come from its own generator, so a seed gives a different (equally good)
+  embedding from umap-learn's with that seed. Over seeds 1 to 50 without 42, HDBSCAN on
+  it agrees with BERTopic's topics at a mean ARI of 0.562, against 0.578 on umap-learn's
+  output (standard error of the difference 0.021); before the SGD and initialisation were
+  ported it was 0.442. On seeds 1 to 5 alone: 0.570 against 0.593, from 0.440.
 - **Probabilities.** `calculate_probabilities` and the `"probabilities"` outlier strategy
   need HDBSCAN's per-topic membership vectors, which `Clusterer` doesn't expose yet.
 - **Ties.** Where words tie exactly in c-TF-IDF weight at a cut, NumPy's `argpartition`
