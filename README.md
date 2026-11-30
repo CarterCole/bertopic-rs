@@ -150,6 +150,37 @@ Known gaps:
 - **Not ported:** seed and zero-shot topics, guided and hierarchical topic models,
   merging and deleting topics, `partial_fit`, save and load, and visualisation.
 
+### Consensus topics
+
+A single fit depends on its seeds: on 20 Newsgroups three seeds group the posts they all
+assign almost identically (adjusted Rand index 0.97), but only 56-75% of the topics
+recur, topic numbers are arbitrary, and a quarter of the posts are outliers in some runs
+and not others. `bertopic::consensus` builds topics that keep an identity across runs:
+topics of different runs that are each other's best match (Jaccard of their documents at
+least 0.5) are linked; groups found in at least 80% of the runs are kept; each gets a
+graded membership (each document's share of the runs that put it there) and a core (that
+membership cut at 80%); and each is content-addressed by its core, and by its anchors
+(the 5 core documents nearest its centroid), with the recipe minus the seeds.
+
+Two independent batches of five seeds each (`examples/consensus.rs`):
+
+| | MiniLM | hub of three language models |
+|---|---|---|
+| consensus topics per batch | 168 / 172 | 76 / 77 |
+| posts in cores | 45-48% | 37% |
+| topics matched in the other batch (core Jaccard at least 0.5) | 85%, holding 95% of core posts | 84%, holding 96% |
+| ... at least 0.8 | 67% | 53% |
+| centroid cosine of matched topics | mean 0.994 (lowest 0.947) | mean 0.998 (lowest 0.989) |
+| identical addresses, by whole core | 30 | 13 |
+| identical addresses, by anchors | 87 | 40 |
+
+Membership is strongly two-humped: with five runs, 30-35% of posts are in their topic in
+every run, 39-50% in none, and 15-26% in between, so the 80% cut decides only borderline
+posts. Those borderline posts are what change a whole-core address between batches; the
+anchors, always in every run, are steadier. An address therefore names one version of a
+topic; versions of the same topic are related by core overlap and centroid cosine
+(`consensus::match_consensus`), and membership is best kept graded.
+
 ## Testing against the original
 
 `fixtures/` holds outputs of the Python originals, which each crate's tests compare

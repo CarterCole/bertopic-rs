@@ -145,6 +145,7 @@
 
 pub mod backend;
 pub mod cluster;
+pub mod consensus;
 pub mod dimensionality;
 pub mod representation;
 pub mod rng;
