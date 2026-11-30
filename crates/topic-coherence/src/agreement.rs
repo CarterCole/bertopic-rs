@@ -2,12 +2,15 @@
 //! and the adjusted Rand index, computed as scikit-learn 1.9 computes them with its
 //! defaults (arithmetic-mean normalisation for NMI).
 //!
-//! Each labeling is a list of [`Topic`]s. An outlier topic (`-1`) is an ordinary label
-//! here; drop those items first to score the clustered items only.
+//! A labeling is a slice of labels of any type that can be hashed and compared, such
+//! as topic ids or class names. Every label is an ordinary label here, including an
+//! outlier topic such as BERTopic's `-1`; drop those items first to score the
+//! clustered items only.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 
-use bertopic_core::{Error, Result, Topic};
+use crate::error::{Error, Result};
 
 /// Normalised mutual information between two labelings, with the arithmetic mean of
 /// the two entropies as the normaliser (scikit-learn's default `average_method`).
@@ -15,7 +18,19 @@ use bertopic_core::{Error, Result, Topic};
 /// 1 for identical partitions and 0 when the labelings share no information. When
 /// both labelings are a single cluster, it is 1, as scikit-learn returns. Errors when
 /// the lengths differ or the labelings are empty.
-pub fn normalized_mutual_info(labels_true: &[Topic], labels_pred: &[Topic]) -> Result<f64> {
+///
+/// ```
+/// use topic_coherence::normalized_mutual_info;
+///
+/// // The same partition under other names.
+/// let nmi = normalized_mutual_info(&["a", "a", "b"], &[7, 7, -1]).unwrap();
+/// assert!((nmi - 1.0).abs() < 1e-12);
+/// ```
+pub fn normalized_mutual_info<A, B>(labels_true: &[A], labels_pred: &[B]) -> Result<f64>
+where
+    A: Hash + Eq,
+    B: Hash + Eq,
+{
     let ct = Contingency::new(labels_true, labels_pred)?;
     if ct.rows.len() == 1 && ct.cols.len() == 1 {
         return Ok(1.0);
@@ -33,7 +48,19 @@ pub fn normalized_mutual_info(labels_true: &[Topic], labels_pred: &[Topic]) -> R
 /// random ones, and negative when they agree less than chance. It is computed from
 /// the pair confusion matrix, as scikit-learn does, and is 1 when the labelings have
 /// no disagreeing pairs. Errors when the lengths differ or the labelings are empty.
-pub fn adjusted_rand_index(labels_true: &[Topic], labels_pred: &[Topic]) -> Result<f64> {
+///
+/// ```
+/// use topic_coherence::adjusted_rand_index;
+///
+/// // Two 2x2 blocks crossed agree less than chance.
+/// let ari = adjusted_rand_index(&[0, 0, 1, 1], &[0, 1, 0, 1]).unwrap();
+/// assert!((ari + 0.5).abs() < 1e-12);
+/// ```
+pub fn adjusted_rand_index<A, B>(labels_true: &[A], labels_pred: &[B]) -> Result<f64>
+where
+    A: Hash + Eq,
+    B: Hash + Eq,
+{
     let ct = Contingency::new(labels_true, labels_pred)?;
     let n = i128::from(ct.n);
     let sum_squares: i128 = ct
@@ -77,23 +104,26 @@ struct Contingency {
 }
 
 impl Contingency {
-    fn new(labels_true: &[Topic], labels_pred: &[Topic]) -> Result<Contingency> {
+    fn new<A, B>(labels_true: &[A], labels_pred: &[B]) -> Result<Contingency>
+    where
+        A: Hash + Eq,
+        B: Hash + Eq,
+    {
         if labels_true.len() != labels_pred.len() {
-            return Err(Error::Shape(format!(
-                "{} true labels but {} predicted",
-                labels_true.len(),
-                labels_pred.len()
-            )));
+            return Err(Error::LengthMismatch {
+                true_len: labels_true.len(),
+                pred_len: labels_pred.len(),
+            });
         }
         if labels_true.is_empty() {
-            return Err(Error::Param("agreement needs at least one label".into()));
+            return Err(Error::NoLabels);
         }
-        let mut row_of: HashMap<Topic, usize> = HashMap::new();
-        let mut col_of: HashMap<Topic, usize> = HashMap::new();
+        let mut row_of: HashMap<&A, usize> = HashMap::new();
+        let mut col_of: HashMap<&B, usize> = HashMap::new();
         let mut rows = Vec::new();
         let mut cols = Vec::new();
         let mut cell: HashMap<(usize, usize), u64> = HashMap::new();
-        for (&t, &p) in labels_true.iter().zip(labels_pred) {
+        for (t, p) in labels_true.iter().zip(labels_pred) {
             let i = *row_of.entry(t).or_insert_with(|| {
                 rows.push(0);
                 rows.len() - 1
@@ -159,6 +189,7 @@ fn entropy(counts: &[u64], n: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{adjusted_rand_index, normalized_mutual_info};
+    use crate::Error;
 
     #[test]
     fn identical_and_relabelled_partitions_agree_perfectly() {
@@ -185,8 +216,30 @@ mod tests {
     }
 
     #[test]
+    fn labels_of_any_hashable_type() {
+        let t = ["sport", "sport", "tech", "tech"];
+        let p = [3u8, 3, 1, 2];
+        let by_name = normalized_mutual_info(&t, &p).unwrap();
+        let by_id = normalized_mutual_info(&[0, 0, 1, 1], &[3, 3, 1, 2]).unwrap();
+        assert_eq!(by_name, by_id);
+        assert_eq!(
+            adjusted_rand_index(&t, &p).unwrap(),
+            adjusted_rand_index(&[0, 0, 1, 1], &[3, 3, 1, 2]).unwrap()
+        );
+    }
+
+    #[test]
     fn rejects_mismatched_or_empty_labelings() {
-        assert!(normalized_mutual_info(&[0, 1], &[0]).is_err());
-        assert!(adjusted_rand_index(&[], &[]).is_err());
+        assert_eq!(
+            normalized_mutual_info(&[0, 1], &[0]),
+            Err(Error::LengthMismatch {
+                true_len: 2,
+                pred_len: 1
+            })
+        );
+        assert_eq!(
+            adjusted_rand_index::<i32, i32>(&[], &[]),
+            Err(Error::NoLabels)
+        );
     }
 }

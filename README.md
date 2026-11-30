@@ -19,7 +19,7 @@ fastembed are: one crate for the model, with a module per stage and optional fea
 | crate | contents |
 |---|---|
 | `crates/bertopic-rs` (library `bertopic`) | the `BERTopic` pipeline and its API, the stage traits and shared types at the root, and one module per stage (below) |
-| `crates/bertopic-eval` (to be published as `topic-coherence`) | coherence (NPMI, C_v, UMass, UCI), diversity, NMI/ARI |
+| `crates/topic-coherence` | gensim's coherence (NPMI, C_v, UMass, UCI), diversity, NMI/ARI, for any topic model; no BERTopic dependency |
 | `crates/hlda` | hierarchical LDA (nested CRP, Gibbs sampling), the word-based hierarchy, for comparison; tomotopy's `HLDAModel` defaults |
 
 The modules of `bertopic-rs` follow the Python package's:
@@ -49,7 +49,7 @@ Every stage is checked against the Python original on `fixtures/`:
 | `dimensionality` | UMAP via a patched, vendored rune-umap: fuzzy graph edge for edge (weights within 4e-7), spectral initialisation within 1.3e-4 rad of scipy's eigenvectors, 15-NN overlap 0.88 with umap-learn's output, trustworthiness 0.91 (umap-learn 0.91), HDBSCAN on it agrees with BERTopic's topics as well as on umap-learn's own (mean ARI 0.56 against 0.58 over 49 seeds, within noise); `transform` matches umap-learn's placement; PCA at f32 precision |
 | `cluster` | HDBSCAN on hdbscan's own tree: labels identical, probabilities within 1e-12; end to end ARI 0.997 (tied MST edges); `approximate_predict` the same partition |
 | `representation` | KeyBERTInspired and MMR words and order exact given BERTopic's candidates, scores within 1e-5 |
-| `bertopic-eval` | gensim coherence (`c_npmi`, `c_v`, `u_mass`, `c_uci`), diversity, NMI, ARI within 2.1e-14 |
+| `topic-coherence` | gensim coherence (`c_npmi`, `c_v`, `u_mass`, `c_uci`), diversity, NMI, ARI within 2.1e-14 |
 | `bertopic` (the pipeline) | topics, topic info, words, representative documents, approximate distribution, transform, find_topics, reductions and the topic hierarchy match given the same stage outputs |
 | `hlda` | the sampler matches exact posteriors on enumerable corpora; recovers planted trees in 19 of 20 seeds |
 

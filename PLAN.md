@@ -25,8 +25,8 @@ for the unit tests and included by path in `tests/common/mod.rs` and the benchma
 example. The stage crates' tests are `crates/bertopic-rs/tests/<stage>_parity.rs`; the
 vendored UMAP's spectral test is the unit test `dimensionality::spectral_parity`.
 
-`crates/bertopic-eval` becomes `topic-coherence` and `crates/hlda` stays `hlda`; both
-are published on their own. The rules and units below describe the original parallel
+`crates/topic-coherence` (formerly `bertopic-eval`) and `crates/hlda` are published on
+their own. The rules and units below describe the original parallel
 port, crate by crate.
 
 ## The original plan

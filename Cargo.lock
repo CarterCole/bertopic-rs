@@ -56,15 +56,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "bertopic-eval"
-version = "0.1.0"
-dependencies = [
- "bertopic-rs",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "bertopic-rs"
 version = "0.1.0"
 dependencies = [
@@ -1997,6 +1988,13 @@ dependencies = [
  "unicode-normalization-alignments",
  "unicode-segmentation",
  "unicode_categories",
+]
+
+[[package]]
+name = "topic-coherence"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
