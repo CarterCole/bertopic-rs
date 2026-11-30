@@ -99,7 +99,8 @@ chance is the same tree with posts shuffled among its leaves.
 BERTopic rows cover the posts that got a topic (about 63%); scored on hLDA's sample only,
 they are the same within 0.03. Findings:
 - The Rust tree is as good as Python's, within the spread between seeds. Building it
-  takes about 5.5 s against Python's 0.8 s, probably the exact optimal leaf ordering.
+  takes about 0.35 s against Python's 0.8 s; most of that is counting the words of each
+  topic's documents again, as BERTopic does.
 - BERTopic's tree is far better than hLDA's: about 7 times chance on the groups against
   2 to 3 times. hLDA with tomotopy's defaults splits the sample into 131 branches; with a
   larger eta it collapses into one branch of generic words. Its default branches are

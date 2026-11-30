@@ -6,15 +6,13 @@ use bertopic_core::Csr;
 /// BERTopic's `_preprocess_text`: newlines and tabs become spaces; for English only
 /// ASCII letters, digits and spaces are kept; an empty document becomes `emptydoc`.
 pub(crate) fn preprocess(doc: &str, english: bool) -> String {
-    let spaced: String = doc
-        .chars()
-        .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
-        .collect();
-    let text: String = if english {
-        spaced.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').collect()
-    } else {
-        spaced
-    };
+    let mut text = String::with_capacity(doc.len());
+    for c in doc.chars() {
+        let c = if c == '\n' || c == '\t' { ' ' } else { c };
+        if !english || c.is_ascii_alphanumeric() || c == ' ' {
+            text.push(c);
+        }
+    }
     if text.is_empty() { "emptydoc".to_string() } else { text }
 }
 
@@ -99,8 +97,14 @@ pub(crate) fn top_words(c: &Csr, words: &[String], n: usize) -> Vec<Vec<(String,
                 .zip(val.iter().copied())
                 .filter(|(_, v)| *v > 0.0)
                 .collect();
-            entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            entries.truncate(n);
+            // Best first, ties by column: a strict order, so selecting the best `n` before
+            // sorting them gives the same words as sorting everything.
+            let order = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+            if entries.len() > n {
+                entries.select_nth_unstable_by(n, order);
+                entries.truncate(n);
+            }
+            entries.sort_by(order);
             let mut out: Vec<(String, f32)> = entries
                 .into_iter()
                 .map(|(j, v)| (words[j].clone(), v as f32))
@@ -131,5 +135,23 @@ mod tests {
         assert_eq!(preprocess("Hi, there!\nBye", false), "Hi, there! Bye");
         assert_eq!(preprocess("", true), "emptydoc");
         assert_eq!(preprocess("!!!", true), "emptydoc");
+    }
+
+    #[test]
+    fn top_words_select_as_a_full_sort_does() {
+        // Many ties: the best n must be the full sort's first n, ties by column.
+        let values: Vec<f64> = (0..200).map(|j| f64::from((j * 37 % 11) as u32) * 0.5).collect();
+        let row = Csr::from_dense(std::slice::from_ref(&values), values.len()).unwrap();
+        let words: Vec<String> = (0..values.len()).map(|j| format!("w{j}")).collect();
+        let mut full: Vec<(usize, f64)> = values.iter().copied().enumerate().filter(|(_, v)| *v > 0.0).collect();
+        full.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        for n in [0, 1, 5, 30, 181, 300] {
+            let got = top_words(&row, &words, n).remove(0);
+            let mut want: Vec<(String, f32)> = full.iter().take(n).map(|&(j, v)| (format!("w{j}"), v as f32)).collect();
+            while want.len() < n {
+                want.push((String::new(), 1e-5));
+            }
+            assert_eq!(got, want, "n = {n}");
+        }
     }
 }

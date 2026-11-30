@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use bertopic_core::{Csr, Error, Result, Topic, TopicContext, TopicWords, OUTLIER};
 
 use crate::linkage::{optimal_leaf_flips, ward};
-use crate::model::BERTopic;
-use crate::text::{cosine_dense, preprocess, top_words};
+use crate::model::{BERTopic, Fitted};
+use crate::text::{cosine_dense, norm, preprocess, top_words};
 
 /// One merge of the hierarchy: a row of BERTopic's `hierarchical_topics` table.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,18 +41,115 @@ fn name_of(words: &[(String, f32)]) -> String {
     words.iter().take(5).map(|(w, _)| w.as_str()).collect::<Vec<_>>().join("_")
 }
 
-/// The counts of the given rows of `m`, summed into one row.
-fn sum_rows(m: &Csr, rows: &[usize]) -> Csr {
-    let mut sums: BTreeMap<usize, f64> = BTreeMap::new();
-    for &r in rows {
-        let (idx, val) = m.row(r);
-        for (&j, &v) in idx.iter().zip(val) {
-            *sums.entry(j).or_insert(0.0) += v;
+/// The condensed `1 - cosine` distances between the topics (outlier excluded): their
+/// embeddings when `use_ctfidf` is false and there are some, else their c-TF-IDF rows.
+fn topic_distances(f: &Fitted, use_ctfidf: bool, outliers: usize, n: usize) -> Vec<f64> {
+    if f.topic_embeddings.is_none() || use_ctfidf {
+        return sparse_cosine_distances(&f.c_tf_idf, outliers..outliers + n);
+    }
+    let rows = crate::model::topic_representation(f, use_ctfidf);
+    let rows = &rows[outliers..];
+    let mut condensed = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+    for i in 0..n {
+        for j in i + 1..n {
+            condensed.push(1.0 - cosine_dense(&rows[i], &rows[j]));
         }
     }
-    let indices: Vec<usize> = sums.keys().copied().collect();
-    let values: Vec<f64> = sums.values().copied().collect();
-    Csr::new(1, m.cols(), vec![0, indices.len()], indices, values).expect("summed counts are valid")
+    condensed
+}
+
+/// The condensed `1 - cosine` distances between the given rows of `c`, without making the
+/// rows dense: row `i` is spread into a buffer and each later row's entries look it up.
+/// Columns are strictly increasing in each row, so a dot product adds the same nonzero
+/// products in the same order as the sum over every column does, and each norm is the
+/// same sum of squares. The distances are therefore those of [`cosine_dense`] on the
+/// dense rows, to the bit (the zero products that sum skips can only change the sign of
+/// a zero dot product, and `1 - 0` is `1 - -0`).
+fn sparse_cosine_distances(c: &Csr, rows: std::ops::Range<usize>) -> Vec<f64> {
+    let (from, n) = (rows.start, rows.len());
+    let norms: Vec<f64> = rows.map(|r| norm(c.row(r).1)).collect();
+    let mut condensed = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+    let mut spread = vec![0.0f64; c.cols()];
+    for i in 0..n {
+        let (ii, iv) = c.row(from + i);
+        for (&k, &v) in ii.iter().zip(iv) {
+            spread[k] = v;
+        }
+        for j in i + 1..n {
+            let (ji, jv) = c.row(from + j);
+            let dot: f64 = ji.iter().zip(jv).map(|(&k, &y)| spread[k] * y).sum();
+            let (na, nb) = (norms[i], norms[j]);
+            let cosine = if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) };
+            condensed.push(1.0 - cosine);
+        }
+        for &k in ii {
+            spread[k] = 0.0;
+        }
+    }
+    condensed
+}
+
+/// The summed counts of each merge, as BERTopic's `bow[clustered_topics].sum(axis=0)`.
+/// Each column adds the covered topics' counts in ascending topic order into a buffer,
+/// as summing the rows one at a time does; a merge's columns are the union of its two
+/// children's, which it takes over (each cluster is merged once).
+struct MergedCounts<'a> {
+    counts: &'a Csr,
+    buffer: Vec<f64>,
+    /// The columns of each cluster: the topics, then one per merge.
+    columns: Vec<Vec<usize>>,
+}
+
+impl<'a> MergedCounts<'a> {
+    fn new(counts: &'a Csr) -> MergedCounts<'a> {
+        let columns = (0..counts.rows()).map(|r| counts.row(r).0.to_vec()).collect();
+        MergedCounts { counts, buffer: vec![0.0; counts.cols()], columns }
+    }
+
+    /// The counts of the merge of clusters `left` and `right`, which cover `topics`
+    /// (ascending), as one row. The merge becomes the next cluster.
+    fn merge(&mut self, left: usize, right: usize, topics: &[usize]) -> Csr {
+        let a = std::mem::take(&mut self.columns[left]);
+        let b = std::mem::take(&mut self.columns[right]);
+        let columns = union_sorted(&a, &b);
+        for &t in topics {
+            let (idx, val) = self.counts.row(t);
+            for (&j, &v) in idx.iter().zip(val) {
+                self.buffer[j] += v;
+            }
+        }
+        let values: Vec<f64> = columns.iter().map(|&j| std::mem::replace(&mut self.buffer[j], 0.0)).collect();
+        let row = Csr::new(1, self.counts.cols(), vec![0, columns.len()], columns.clone(), values)
+            .expect("summed counts are valid");
+        self.columns.push(columns);
+        row
+    }
+}
+
+/// The sorted union of two strictly increasing lists.
+fn union_sorted(a: &[usize], b: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(a.len().max(b.len()));
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => {
+                out.push(a[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(b[j]);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                out.push(a[i]);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
 }
 
 impl BERTopic {
@@ -82,16 +179,14 @@ impl BERTopic {
         }
 
         // Ward's linkage on the condensed 1 - cosine distances.
-        let rows = crate::model::topic_representation(f, use_ctfidf);
-        let rows = &rows[outliers..];
-        let mut condensed = Vec::with_capacity(n * (n - 1) / 2);
+        let condensed = topic_distances(f, use_ctfidf, outliers, n);
         let mut square = vec![vec![0.0f64; n]; n];
+        let mut k = 0;
         for i in 0..n {
             for j in i + 1..n {
-                let d = 1.0 - cosine_dense(&rows[i], &rows[j]);
-                condensed.push(d);
-                square[i][j] = d;
-                square[j][i] = d;
+                square[i][j] = condensed[k];
+                square[j][i] = condensed[k];
+                k += 1;
             }
         }
         let merges = ward(&condensed, n);
@@ -113,22 +208,32 @@ impl BERTopic {
         // Names of the merges so far (a child merge is named by its parent name).
         let mut merge_names: Vec<String> = Vec::with_capacity(merges.len());
         let mut leaves_of: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+        let mut merged_counts = MergedCounts::new(&counts);
         let mut table = Vec::with_capacity(merges.len());
         for (i, m) in merges.iter().enumerate() {
             let (left, right) = if right_first[i] { (m.right, m.left) } else { (m.left, m.right) };
-            let mut covered = leaves_of[left].clone();
-            covered.extend(&leaves_of[right]);
+            // Each cluster is merged once, so its leaves can be taken.
+            let mut covered = std::mem::take(&mut leaves_of[left]);
+            covered.append(&mut std::mem::take(&mut leaves_of[right]));
             covered.sort_unstable();
             leaves_of.push(covered.clone());
 
-            let grouped = sum_rows(&counts, &covered);
+            let grouped = merged_counts.merge(m.left, m.right, &covered);
             let weighted = self.stages.weighting.transform(&grouped)?;
-            let selection: Vec<&str> = docs
-                .iter()
-                .zip(&f.topics)
-                .filter(|(_, t)| **t != OUTLIER && covered.contains(&(**t as usize)))
-                .map(|(d, _)| *d)
-                .collect();
+            // Only a representation chain reads the merge's documents.
+            let selection: Vec<&str> = if self.stages.representation.main.is_empty() {
+                Vec::new()
+            } else {
+                let mut in_merge = vec![false; n];
+                for &c in &covered {
+                    in_merge[c] = true;
+                }
+                docs.iter()
+                    .zip(&f.topics)
+                    .filter(|(_, t)| **t != OUTLIER && in_merge.get(**t as usize) == Some(&true))
+                    .map(|(d, _)| *d)
+                    .collect()
+            };
             let words = self.merged_words(&weighted, &selection, &vocabulary)?;
             let parent_name = name_of(&words);
 
@@ -270,4 +375,77 @@ fn render(out: &mut String, cx: &RenderCtx<'_>, node: i64, grandpa: Option<i64>,
     out.push_str(indent);
     out.push_str("└─");
     render(out, cx, right, Some(node), &format!("{indent}{}", " ".repeat(cx.width + 1)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sparse matrix with a fixed pseudo-random pattern, including negative values (as
+    /// bm25 weighting can give) and an empty row.
+    fn sparse(rows: usize, cols: usize, seed: u64) -> Csr {
+        let mut state = seed;
+        let mut next = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let dense: Vec<Vec<f64>> = (0..rows)
+            .map(|r| {
+                (0..cols)
+                    .map(|_| {
+                        let x = next();
+                        if r == 2 || x < 0.7 { 0.0 } else { (next() - 0.2) * 3.0 }
+                    })
+                    .collect()
+            })
+            .collect();
+        Csr::from_dense(&dense, cols).unwrap()
+    }
+
+    #[test]
+    fn sparse_distances_are_the_dense_ones_to_the_bit() {
+        let c = sparse(12, 300, 7);
+        let dense = c.to_dense();
+        for from in [0, 1] {
+            let got = sparse_cosine_distances(&c, from..c.rows());
+            let mut want = Vec::new();
+            for i in from..c.rows() {
+                for j in i + 1..c.rows() {
+                    want.push(1.0 - cosine_dense(&dense[i], &dense[j]));
+                }
+            }
+            assert_eq!(got.len(), want.len());
+            for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g.to_bits(), w.to_bits(), "pair {k}: {g} vs {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn merged_counts_are_the_row_sums_in_topic_order() {
+        // Non-integer counts, so that the order of the additions shows.
+        let c = sparse(6, 80, 11);
+        let merges = [(0, 3), (1, 6), (2, 5), (4, 7), (8, 9)];
+        let mut merged = MergedCounts::new(&c);
+        let mut leaves: Vec<Vec<usize>> = (0..6).map(|i| vec![i]).collect();
+        for (l, r) in merges {
+            let mut covered = leaves[l].clone();
+            covered.extend(&leaves[r]);
+            covered.sort_unstable();
+            leaves.push(covered.clone());
+            let got = merged.merge(l, r, &covered);
+            // The sum one row at a time, as the hierarchy used to build it.
+            let mut sums: BTreeMap<usize, f64> = BTreeMap::new();
+            for &t in &covered {
+                let (idx, val) = c.row(t);
+                for (&j, &v) in idx.iter().zip(val) {
+                    *sums.entry(j).or_insert(0.0) += v;
+                }
+            }
+            let (gi, gv) = got.row(0);
+            assert_eq!(gi, sums.keys().copied().collect::<Vec<_>>().as_slice(), "columns of {l} + {r}");
+            let want: Vec<u64> = sums.values().map(|v| v.to_bits()).collect();
+            assert_eq!(gv.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want, "sums of {l} + {r}");
+        }
+    }
 }
