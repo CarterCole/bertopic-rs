@@ -1,0 +1,327 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:02:49 -0600
+Subject: [PATCH 1/9] fix(rune-umap)!: count the point itself in n_neighbors,
+ as umap-learn does
+
+umap-learn's n_neighbors includes the point. Its neighbour search queries
+the training points themselves, so every row starts with the point at
+distance 0, and the fuzzy graph is built from those rows. rune-umap
+searched for n_neighbors *other* points, so the same setting gave every
+point one more neighbour than umap-learn gives it.
+
+Three parts of umap-learn's graph construction belong together here
+(umap-learn 0.6.0, umap/umap_.py):
+
+- the search returns n_neighbors - 1 other points, and the point is put
+  first in its own row;
+- smooth_knn_dist's membership sum skips that first column
+  (`for j in range(1, distances.shape[1])`, line 393) while the target
+  stays log2(k);
+- the point's edge to itself gets no weight (compute_membership_strengths,
+  `if ... knn_indices[i, j] == i: val = 0.0`, line 792).
+
+Without the second, the self column would add 1 to every membership sum;
+without the third, it would survive the fuzzy union as a self-loop of
+weight 1.
+
+Tests: on ten points with n_neighbors=4, the graph equals the one
+umap-learn 0.6.0's fuzzy_simplicial_set builds from the same exact kNN,
+edge for edge, with weights within 1e-6 (umap-learn computes in f32);
+graph_matches_umap_learn holds those values. n_neighbors_counts_the_point_
+itself checks that n_neighbors(2) joins each point of a line to its one
+nearest neighbour.
+
+Behaviour change: for the same n_neighbors, each point now has one
+neighbour fewer, so graphs and embeddings change for every caller.
+Passing n_neighbors + 1 gives the previous neighbourhoods, with the
+bandwidth set from log2(k + 1) instead of log2(k): close to the old
+graphs, not identical. The label graph of supervised fits is unchanged
+and still joins each labelled point to n_neighbors same-class points.
+spectral_init_on_ring_is_not_alternating now asks for n_neighbors(3) to
+keep two neighbours per point.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md    |   7 +-
+ crates/ml/rune-umap/src/graph.rs |  18 ++++-
+ crates/ml/rune-umap/src/lib.rs   | 135 ++++++++++++++++++++++++++-----
+ 3 files changed, 137 insertions(+), 23 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index 47a4a67..6db120d 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -121,7 +121,7 @@ validated the same way as `try_fit` (empty, ragged, non-finite, `k = 0`,
+ 
+ | Parameter | Default | Effect |
+ |---|---|---|
+-| `n_neighbors` | 15 | Neighbourhood size. Lower = finer local detail; higher = more global structure. Minimum 2. |
++| `n_neighbors` | 15 | Neighbourhood size, counting the point itself (as umap-learn): each point is joined to its `n_neighbors − 1` nearest others. Lower = finer local detail; higher = more global structure. Minimum 2. |
+ | `min_dist` | 0.1 | Packing of output points. `0.0` = dense clusters; `1.0` = spread out. Clamped to `[0, 1]`; must not exceed `spread`. |
+ | `n_components` | 2 | Output dimensions. |
+ | `spread` | 1.0 | Scale of the embedded space; works with `min_dist`. |
+@@ -168,8 +168,9 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+    rayon and deterministic regardless of thread count. Available on its own as
+    `rune_umap::knn`.
+ 2. **Fuzzy simplicial set** — per point, `ρ` is the distance to the nearest
+-   non-duplicate neighbour and `σ` is binary-searched so membership strengths
+-   sum to `log₂(k)`; the directed graph is symmetrised via fuzzy union
++   non-duplicate neighbour and `σ` is binary-searched so the membership
++   strengths of its `k − 1` other neighbours sum to `log₂(k)`, as in umap-learn's
++   `smooth_knn_dist`; the directed graph is symmetrised via fuzzy union
+    (optionally merged with a label graph).
+ 3. **Parameter fitting** — fit curve parameters `a` and `b` from `min_dist` and
+    `spread` using Adam over 300 sample points.
+diff --git a/crates/ml/rune-umap/src/graph.rs b/crates/ml/rune-umap/src/graph.rs
+index 2ff87e2..8a68604 100644
+--- a/crates/ml/rune-umap/src/graph.rs
++++ b/crates/ml/rune-umap/src/graph.rs
+@@ -6,6 +6,9 @@ use crate::distance::Metric;
+ 
+ /// Builds the symmetrized fuzzy simplicial set from a k-NN graph.
+ ///
++/// Each row of `knn` starts with the point itself at distance 0, followed by its
++/// `k − 1` nearest other points, as umap-learn's neighbour search returns them.
++///
+ /// Returns a list of undirected edges `(i, j, weight)` with `i < j`,
+ /// where weight is the fuzzy union of the two directed memberships.
+ pub fn build(knn: &[Vec<(usize, f64)>], k: usize, n: usize) -> Vec<(usize, usize, f64)> {
+@@ -15,7 +18,11 @@ pub fn build(knn: &[Vec<(usize, f64)>], k: usize, n: usize) -> Vec<(usize, usize
+ }
+ 
+ /// Computes the per-point bandwidth `σᵢ` (and nearest-neighbour distance `ρᵢ`)
+-/// via binary search so that the fuzzy membership sums to `log₂(k)`.
++/// via binary search so that the fuzzy memberships of the point's other
++/// neighbours sum to `log₂(k)`.
++///
++/// As umap-learn's `smooth_knn_dist`, the sum runs over columns `1..k`: column 0
++/// is the point itself.
+ #[allow(
+     clippy::cast_precision_loss,
+     reason = "counts and indices stay far below 2^52, so the f64 conversion is exact"
+@@ -26,7 +33,8 @@ fn smooth_knn_distances(knn: &[Vec<(usize, f64)>], k: usize) -> (Vec<f64>, Vec<f
+         .map(|neighbors| {
+             let rho = local_rho(neighbors);
+             let dists: Vec<f64> = neighbors.iter().map(|(_, d)| *d).collect();
+-            let sigma = find_sigma(&dists, rho, target);
++            let rest = dists.get(1..).unwrap_or(&[]);
++            let sigma = find_sigma(rest, rho, target);
+             (sigma, rho)
+         })
+         .unzip()
+@@ -84,6 +92,9 @@ pub fn find_sigma(dists: &[f64], rho: f64, target: f64) -> f64 {
+ 
+ /// Computes the directed membership weight for each k-NN edge:
+ /// `w(i→j) = exp(-max(d(i,j) − ρᵢ, 0) / σᵢ)`.
++///
++/// A point's edge to itself has no weight, as in umap-learn's
++/// `compute_membership_strengths`.
+ fn directed_weights(
+     knn: &[Vec<(usize, f64)>],
+     sigmas: &[f64],
+@@ -93,6 +104,9 @@ fn directed_weights(
+     let mut edges = Vec::with_capacity(n * knn.first().map_or(0, Vec::len));
+     for i in 0..n {
+         for &(j, d) in &knn[i] {
++            if j == i {
++                continue;
++            }
+             let gap = (d - rhos[i]).max(0.0);
+             let w = if gap == 0.0 {
+                 1.0
+diff --git a/crates/ml/rune-umap/src/lib.rs b/crates/ml/rune-umap/src/lib.rs
+index 42baec1..2e06fea 100644
+--- a/crates/ml/rune-umap/src/lib.rs
++++ b/crates/ml/rune-umap/src/lib.rs
+@@ -7,9 +7,10 @@
+ //!
+ //! The algorithm proceeds in two phases:
+ //!
+-//! 1. **Graph construction** — find `k` nearest neighbours for each point, compute a
+-//!    per-point bandwidth `σ` via binary search, and build a symmetrised fuzzy k-NN graph
+-//!    where edge weights encode neighbourhood membership strength.
++//! 1. **Graph construction** — find each point's `n_neighbors − 1` nearest other points
++//!    (`n_neighbors` counts the point itself, as in umap-learn), compute a per-point
++//!    bandwidth `σ` via binary search, and build a symmetrised fuzzy k-NN graph where
++//!    edge weights encode neighbourhood membership strength.
+ //!
+ //! 2. **Layout optimisation** — initialise the embedding (spectrally or randomly), then
+ //!    run stochastic gradient descent with attractive forces along graph edges and repulsive
+@@ -221,11 +222,14 @@ impl Umap {
+         }
+     }
+ 
+-    /// Number of nearest neighbours used to build the fuzzy k-NN graph.
++    /// Size of each point's neighbourhood in the fuzzy k-NN graph, counting the
++    /// point itself.
+     ///
+-    /// Larger values consider more of the global structure; smaller values focus
+-    /// on fine local detail. Typical range: 5–50. Values below `2` are raised
+-    /// to `2`, so at least three points are needed to fit.
++    /// As in umap-learn, a point is its own first neighbour, so each point is
++    /// joined to its `k − 1` nearest other points and the bandwidth is set from
++    /// `log₂(k)`. Larger values consider more of the global structure; smaller
++    /// values focus on fine local detail. Typical range: 5–50. Values below `2`
++    /// are raised to `2`, so at least three points are needed to fit.
+     ///
+     /// # Example
+     ///
+@@ -677,17 +681,15 @@ impl Umap {
+             KnnMethod::NnDescent => false,
+             KnnMethod::Auto => n <= knn::EXACT_MAX_POINTS,
+         };
++        // umap-learn counts the point itself among its n_neighbors (as the first
++        // neighbour, at distance 0), so the search returns n_neighbors - 1 others.
++        let others = self.n_neighbors - 1;
+         let knn = if exact {
+-            nnd::exact(points, self.metric, self.n_neighbors)
++            nnd::exact(points, self.metric, others)
+         } else {
+-            nnd::build(
+-                points,
+-                self.metric,
+-                self.n_neighbors,
+-                self.n_nnd_iters,
+-                &mut rng,
+-            )
++            nnd::build(points, self.metric, others, self.n_nnd_iters, &mut rng)
+         };
++        let knn = with_self(knn);
+         let mut edges = graph::build(&knn, self.n_neighbors, n);
+ 
+         if let Some(labs) = labels {
+@@ -747,6 +749,20 @@ impl Umap {
+     }
+ }
+ 
++/// Puts each point first in its own neighbour list, at distance 0, as umap-learn's
++/// kNN does; the other neighbours follow in their original order.
++fn with_self(knn: Vec<Vec<(usize, f64)>>) -> Vec<Vec<(usize, f64)>> {
++    knn.into_iter()
++        .enumerate()
++        .map(|(i, nbrs)| {
++            let mut out = Vec::with_capacity(nbrs.len() + 1);
++            out.push((i, 0.0));
++            out.extend(nbrs.into_iter().filter(|&(j, _)| j != i));
++            out
++        })
++        .collect()
++}
++
+ /// Unwraps the result of a fallible entry point for the legacy panicking API.
+ #[allow(
+     clippy::panic,
+@@ -1089,8 +1105,9 @@ mod tests {
+     )]
+     #[test]
+     fn spectral_init_on_ring_is_not_alternating() {
+-        // 8 points on a circle with k = 2 give the cycle graph C8, which is
+-        // bipartite. With one epoch the SGD never fires, so this is the init.
++        // 8 points on a circle with two neighbours each give the cycle graph C8,
++        // which is bipartite. With one epoch the SGD never fires, so this is the init.
++        // `n_neighbors` counts the point itself, so two neighbours is `n_neighbors(3)`.
+         let pts: Vec<Vec<f64>> = (0..8)
+             .map(|i| {
+                 let t = f64::from(i) * std::f64::consts::TAU / 8.0;
+@@ -1098,7 +1115,7 @@ mod tests {
+             })
+             .collect();
+         let f = Umap::new()
+-            .n_neighbors(2)
++            .n_neighbors(3)
+             .n_epochs(1)
+             .random_seed(3)
+             .try_fit(&pts)
+@@ -1179,4 +1196,86 @@ mod tests {
+             ));
+         }
+     }
++
++    /// Undirected weighted edges `(i, j, weight)`, `i < j`.
++    type Edges = Vec<(usize, usize, f64)>;
++
++    fn sorted(mut edges: Edges) -> Edges {
++        edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
++        edges
++    }
++
++    #[test]
++    fn n_neighbors_counts_the_point_itself() {
++        // Gaps 1, 2, 3 and 4 along a line. With n_neighbors(2) each point is joined
++        // to its one nearest other point, so the graph is the path, every weight 1.
++        let pts: Vec<Vec<f64>> = [0.0, 1.0, 3.0, 6.0, 10.0]
++            .iter()
++            .map(|&x| vec![x])
++            .collect();
++        let knn = with_self(nnd::exact(&pts, Metric::Euclidean, 1));
++        for (i, row) in knn.iter().enumerate() {
++            assert_eq!(row.len(), 2);
++            assert_eq!(row[0].0, i);
++        }
++        let edges = sorted(graph::build(&knn, 2, pts.len()));
++        assert_eq!(
++            edges,
++            vec![(0, 1, 1.0), (1, 2, 1.0), (2, 3, 1.0), (3, 4, 1.0)]
++        );
++    }
++
++    /// Ten points, and the graph umap-learn 0.6.0 builds on them with `n_neighbors=4`:
++    /// `umap.umap_.fuzzy_simplicial_set` given their exact kNN (the point first), as
++    /// `(i, j, weight)` with `i < j`. umap-learn computes in f32.
++    fn umap_learn_graph() -> (Vec<Vec<f64>>, Edges) {
++        let points = vec![
++            vec![6.3, 9.0, 7.8],
++            vec![2.3, 3.0, 8.7],
++            vec![0.1, 8.2, 8.0],
++            vec![4.7, 3.0, 2.8],
++            vec![2.5, 4.5, 5.0],
++            vec![5.5, 10.0, 7.9],
++            vec![6.2, 9.9, 2.2],
++            vec![1.6, 6.1, 0.4],
++            vec![0.4, 5.1, 4.7],
++            vec![9.2, 6.3, 5.1],
++        ];
++        let edges = vec![
++            (0, 5, 1.0),
++            (0, 6, 0.764_460_921),
++            (0, 9, 1.0),
++            (1, 2, 0.657_762_229),
++            (1, 4, 1.0),
++            (1, 8, 0.607_163_846),
++            (2, 4, 0.563_661_039),
++            (2, 5, 0.501_977_623),
++            (2, 8, 1.0),
++            (3, 4, 1.0),
++            (3, 7, 0.748_596_132),
++            (3, 8, 0.483_854_741),
++            (4, 7, 0.519_583_344),
++            (4, 8, 1.0),
++            (5, 6, 0.717_538_476),
++            (5, 9, 0.420_087_755),
++            (6, 9, 0.999_999_94),
++            (7, 8, 1.0),
++        ];
++        (points, edges)
++    }
++
++    #[test]
++    fn graph_matches_umap_learn() {
++        let (pts, expected) = umap_learn_graph();
++        let knn = with_self(nnd::exact(&pts, Metric::Euclidean, 3));
++        let edges = sorted(graph::build(&knn, 4, pts.len()));
++        assert_eq!(edges.len(), expected.len());
++        for (&(i, j, w), &(ei, ej, ew)) in edges.iter().zip(&expected) {
++            assert_eq!((i, j), (ei, ej));
++            assert!(
++                (w - ew).abs() < 1e-6,
++                "edge ({i}, {j}): {w}, umap-learn {ew}"
++            );
++        }
++    }
+ }
+
+base-commit: 2f4dd839b1784697bd26ec04df729ca1989c5daf
+-- 
+2.56.1
+

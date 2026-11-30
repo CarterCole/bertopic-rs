@@ -1,0 +1,12 @@
+# Quality probe. Point the path at a checkout of alexile/runes (master, or the series
+# applied to it) and run: cargo run --release -- DIGITS_CSV OUT_DIR LABEL
+[package]
+name = "probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune-umap = { path = "../../runes/crates/ml/rune-umap" }
+
+[workspace]

@@ -1,0 +1,228 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:05:18 -0600
+Subject: [PATCH 5/9] fix(rune-umap): scale the initial layout as umap-learn's
+ legacy pipeline does
+
+Before its SGD, umap-learn's simplicial_set_embedding rescales the
+initial layout in two steps (umap-learn 0.6.0, umap/umap_.py):
+
+- a spectral layout (or the noise spectral_layout falls back to) goes
+  through noisy_scale_coords(max_coord=10, noise=0.0001): one factor for
+  the whole matrix, so the largest |x| is 10, plus N(0, 1e-4) noise
+  (lines 1429-1434, called at 1891-1893);
+- then, whatever the initialisation, each column is min-max scaled to
+  [0, 10] (lines 1993-1998).
+
+rune-umap started the SGD from its spectral layout scaled per column to
+[-10, 10], or from uniform noise in [-10, 10]. The SGD's step sizes are
+absolute (gradients are clipped at 4 per coordinate), so the starting
+scale matters to the result.
+
+layout::noisy_scale and layout::rescale_columns implement the two steps,
+and Rng gains next_normal (Box-Muller) for the noise. The sum in
+noisy_scale is left unfused, as NumPy rounds the product and the sum
+separately.
+
+Tests: initial_scaling_matches_umap_learn checks both steps on a small
+matrix; initial_layout_spans_zero_to_ten fits with one epoch (the SGD
+samples nothing in epoch 0) and checks that every axis spans [0, 10],
+for spectral and random initialisation; normal_draws_have_unit_variance
+checks the new generator.
+
+Behaviour change: every fit starts from a differently scaled layout, so
+embeddings change for a given seed; the spectral branch also draws n *
+n_components normals from the seeded generator.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md     |  4 ++-
+ crates/ml/rune-umap/src/layout.rs | 52 +++++++++++++++++++++++++++++++
+ crates/ml/rune-umap/src/lib.rs    | 35 ++++++++++++++++++++-
+ crates/ml/rune-umap/src/rng.rs    | 24 ++++++++++++++
+ 4 files changed, 113 insertions(+), 2 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index bfd5bf6..09f3765 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -177,7 +177,9 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+ 3. **Parameter fitting** — fit curve parameters `a` and `b` from `min_dist` and
+    `spread` using Adam over 300 sample points.
+ 4. **Layout** — spectral initialisation from the normalised graph Laplacian (or
+-   random), then SGD with attractive forces along graph edges and repulsive
++   random), scaled as umap-learn scales it (largest `|x|` 10 plus `N(0, 10⁻⁴)`
++   noise for the spectral layout, then each axis min-max scaled to `[0, 10]`),
++   then SGD with attractive forces along graph edges and repulsive
+    forces to sampled negative pairs; the learning rate holds for two epochs, then
+    decays linearly towards 0, as umap-learn's does.
+ 
+diff --git a/crates/ml/rune-umap/src/layout.rs b/crates/ml/rune-umap/src/layout.rs
+index 32fa0de..2e635bc 100644
+--- a/crates/ml/rune-umap/src/layout.rs
++++ b/crates/ml/rune-umap/src/layout.rs
+@@ -17,6 +17,45 @@ pub fn init_random(n: usize, n_components: usize, rng: &mut Rng) -> Vec<f64> {
+         .collect()
+ }
+ 
++/// umap-learn's `noisy_scale_coords(max_coord=10, noise=1e-4)`: scales the layout
++/// so its largest `|x|` is 10, then adds Gaussian noise with standard deviation
++/// `1e-4`. umap-learn applies it to the spectral layout (or to the noise
++/// `spectral_layout` falls back to).
++pub fn noisy_scale(coords: &mut [f64], rng: &mut Rng) {
++    let max_abs = coords.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
++    let expansion = if max_abs > 0.0 { 10.0 / max_abs } else { 1.0 };
++    for x in coords.iter_mut() {
++        #[allow(
++            clippy::suboptimal_flops,
++            reason = "rounded after the product and after the sum, as NumPy's separate multiply and add"
++        )]
++        let scaled = (*x * expansion) + 1e-4 * rng.next_normal();
++        *x = scaled;
++    }
++}
++
++/// The last step of umap-learn's legacy pipeline before the SGD, for every
++/// initialisation: each column min-max scaled to `[0, 10]`.
++pub fn rescale_columns(coords: &mut [f64], dim: usize) {
++    for d in 0..dim {
++        let (lo, hi) = coords
++            .iter()
++            .skip(d)
++            .step_by(dim)
++            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
++                (lo.min(x), hi.max(x))
++            });
++        let span = hi - lo;
++        for x in coords.iter_mut().skip(d).step_by(dim) {
++            *x = if span > 0.0 {
++                10.0 * (*x - lo) / span
++            } else {
++                0.0
++            };
++        }
++    }
++}
++
+ /// Spectral initialisation using the normalised graph Laplacian eigenvectors.
+ ///
+ /// Finds the eigenvectors of `A = D^(-1/2) W D^(-1/2)` for the `nc` largest
+@@ -431,6 +470,19 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn initial_scaling_matches_umap_learn() {
++        let mut coords = vec![0.5, -2.0, 1.0, 0.25];
++        noisy_scale(&mut coords, &mut Rng::new(9));
++        // Largest |x| becomes 10, give or take the 1e-4 noise.
++        assert!((coords[1] + 10.0).abs() < 1e-3 && (coords[0] - 2.5).abs() < 1e-3);
++        rescale_columns(&mut coords, 2);
++        assert_eq!(coords[1].min(coords[3]), 0.0);
++        assert!((coords[1].max(coords[3]) - 10.0).abs() < 1e-12);
++        assert_eq!(coords[0].min(coords[2]), 0.0);
++        assert!((coords[0].max(coords[2]) - 10.0).abs() < 1e-12);
++    }
++
+     #[test]
+     fn learning_rate_follows_umap_learn() {
+         // umap-learn's alpha is the initial rate for epoch 0 and, after epoch e, is
+diff --git a/crates/ml/rune-umap/src/lib.rs b/crates/ml/rune-umap/src/lib.rs
+index 8c785ff..b0e7d16 100644
+--- a/crates/ml/rune-umap/src/lib.rs
++++ b/crates/ml/rune-umap/src/lib.rs
+@@ -707,11 +707,17 @@ impl Umap {
+         edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
+         prune(&mut edges, n_epochs, default_epochs);
+ 
++        // umap-learn's legacy pipeline: the spectral layout scaled to a largest |x|
++        // of 10 with N(0, 1e-4) noise, then any initialisation min-max scaled to
++        // [0, 10] per column.
+         let mut flat = if self.use_spectral_init {
+-            layout::spectral_init(&edges, n, self.n_components, &mut rng)
++            let mut flat = layout::spectral_init(&edges, n, self.n_components, &mut rng);
++            layout::noisy_scale(&mut flat, &mut rng);
++            flat
+         } else {
+             layout::init_random(n, self.n_components, &mut rng)
+         };
++        layout::rescale_columns(&mut flat, self.n_components);
+ 
+         layout::optimize(
+             &mut flat,
+@@ -1244,6 +1250,33 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn initial_layout_spans_zero_to_ten() {
++        // With one epoch the SGD samples nothing, so the fit returns the initial layout.
++        let pts = two_blobs(10);
++        for spectral in [true, false] {
++            let f = Umap::new()
++                .n_neighbors(5)
++                .n_epochs(1)
++                .spectral_init(spectral)
++                .try_fit(&pts)
++                .unwrap();
++            for d in 0..2 {
++                let (lo, hi) = f
++                    .embedding
++                    .iter()
++                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| {
++                        (lo.min(r[d]), hi.max(r[d]))
++                    });
++                assert!(lo.abs() < 1e-12, "spectral {spectral}, dim {d}: min {lo}");
++                assert!(
++                    (hi - 10.0).abs() < 1e-12,
++                    "spectral {spectral}, dim {d}: max {hi}"
++                );
++            }
++        }
++    }
++
+     #[test]
+     fn edges_the_sgd_never_samples_are_pruned() {
+         let edges = vec![(0, 1, 1.0), (0, 2, 0.03), (1, 2, 0.002), (2, 3, 0.0019)];
+diff --git a/crates/ml/rune-umap/src/rng.rs b/crates/ml/rune-umap/src/rng.rs
+index ab40cac..dfb6526 100644
+--- a/crates/ml/rune-umap/src/rng.rs
++++ b/crates/ml/rune-umap/src/rng.rs
+@@ -26,6 +26,13 @@ impl Rng {
+         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+     }
+ 
++    /// A standard normal draw (Box–Muller on two uniforms).
++    pub(crate) fn next_normal(&mut self) -> f64 {
++        let u1 = 1.0 - self.next_f64();
++        let u2 = self.next_f64();
++        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
++    }
++
+     #[allow(
+         clippy::cast_possible_truncation,
+         reason = "the value is non-negative and bounded by the input size; float-to-int `as` saturates"
+@@ -34,3 +41,20 @@ impl Rng {
+         (self.next_u64() % n as u64) as usize
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn normal_draws_have_unit_variance() {
++        let mut rng = Rng::new(5);
++        let n = 20_000.0;
++        let xs: Vec<f64> = (0..20_000).map(|_| rng.next_normal()).collect();
++        let mean = xs.iter().sum::<f64>() / n;
++        let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
++        assert!(mean.abs() < 0.03, "mean {mean}");
++        assert!((var - 1.0).abs() < 0.05, "variance {var}");
++        assert!(xs.iter().all(|x| x.is_finite()));
++    }
++}
+-- 
+2.56.1
+

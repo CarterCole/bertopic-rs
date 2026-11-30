@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:04:25 -0600
+Subject: [PATCH 4/9] fix(rune-umap): prune edges the SGD never samples before
+ the initialisation
+
+umap-learn's simplicial_set_embedding zeroes and drops every edge lighter
+than max_weight / n_epochs before it computes the initial layout, using
+the default epoch count (500, or 200 above 10,000 points) instead when
+n_epochs is 10 or fewer (umap-learn 0.6.0, umap/umap_.py, lines
+1839-1860).
+
+An edge of weight w is first sampled at epoch max_weight / w, so the SGD
+never samples the pruned edges in either implementation. They only
+mattered to rune-umap's spectral initialisation, which built its
+Laplacian from them: on the graph umap-learn lays out, they are gone.
+
+The pruning is a small prune() helper, called after the graph is sorted;
+edges_the_sgd_never_samples_are_pruned checks the threshold at 500 and 50
+epochs, and the default-epochs threshold at 5.
+
+Behaviour change: with spectral initialisation, the initial layout comes
+from a slightly sparser graph, and a graph held together only by pruned
+edges now counts as disconnected (upstream then falls back to random
+initialisation). Random initialisation and the SGD are unaffected.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md  |  3 ++-
+ crates/ml/rune-umap/src/lib.rs | 38 +++++++++++++++++++++++++++++++++-
+ 2 files changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index 4be564b..bfd5bf6 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -172,7 +172,8 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+    strengths of its `k − 1` other neighbours sum to `log₂(k)`, floored at `10⁻³`
+    times the mean neighbour distance, as in umap-learn's `smooth_knn_dist`; the
+    directed graph is symmetrised via fuzzy union
+-   (optionally merged with a label graph).
++   (optionally merged with a label graph). Edges too light to be sampled in
++   `n_epochs` are dropped, as umap-learn drops them.
+ 3. **Parameter fitting** — fit curve parameters `a` and `b` from `min_dist` and
+    `spread` using Adam over 300 sample points.
+ 4. **Layout** — spectral initialisation from the normalised graph Laplacian (or
+diff --git a/crates/ml/rune-umap/src/lib.rs b/crates/ml/rune-umap/src/lib.rs
+index 2e06fea..8c785ff 100644
+--- a/crates/ml/rune-umap/src/lib.rs
++++ b/crates/ml/rune-umap/src/lib.rs
+@@ -671,7 +671,8 @@ impl Umap {
+             });
+         }
+ 
+-        let n_epochs = self.n_epochs.unwrap_or(if n <= 10_000 { 500 } else { 200 });
++        let default_epochs = if n <= 10_000 { 500 } else { 200 };
++        let n_epochs = self.n_epochs.unwrap_or(default_epochs);
+         let n_transform_epochs = self.n_transform_epochs.unwrap_or(100);
+         let (a, b) = params::fit_ab(self.min_dist, self.spread);
+ 
+@@ -704,6 +705,7 @@ impl Umap {
+         }
+ 
+         edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
++        prune(&mut edges, n_epochs, default_epochs);
+ 
+         let mut flat = if self.use_spectral_init {
+             layout::spectral_init(&edges, n, self.n_components, &mut rng)
+@@ -749,6 +751,23 @@ impl Umap {
+     }
+ }
+ 
++/// Drops the edges the SGD would never sample, as umap-learn's
++/// `simplicial_set_embedding` does before the initialisation: those lighter than
++/// `max_weight / n_epochs` (`max_weight / default_epochs` when `n_epochs <= 10`).
++fn prune(edges: &mut Vec<(usize, usize, f64)>, n_epochs: usize, default_epochs: usize) {
++    #[allow(
++        clippy::cast_precision_loss,
++        reason = "epoch counts stay far below 2^52"
++    )]
++    let prune_epochs = if n_epochs > 10 {
++        n_epochs
++    } else {
++        default_epochs
++    } as f64;
++    let max_w = edges.iter().map(|e| e.2).fold(0.0_f64, f64::max);
++    edges.retain(|e| e.2 >= max_w / prune_epochs);
++}
++
+ /// Puts each point first in its own neighbour list, at distance 0, as umap-learn's
+ /// kNN does; the other neighbours follow in their original order.
+ fn with_self(knn: Vec<Vec<(usize, f64)>>) -> Vec<Vec<(usize, f64)>> {
+@@ -1225,6 +1244,23 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn edges_the_sgd_never_samples_are_pruned() {
++        let edges = vec![(0, 1, 1.0), (0, 2, 0.03), (1, 2, 0.002), (2, 3, 0.0019)];
++        // An edge of weight w is first sampled at epoch max_w / w, so with 500 epochs
++        // those below 1 / 500 never are.
++        let mut e = edges.clone();
++        prune(&mut e, 500, 500);
++        assert_eq!(e, edges[..3]);
++        let mut e = edges.clone();
++        prune(&mut e, 50, 500);
++        assert_eq!(e, edges[..2]);
++        // With 10 epochs or fewer, umap-learn prunes against the default count.
++        let mut e = edges.clone();
++        prune(&mut e, 5, 500);
++        assert_eq!(e, edges[..3]);
++    }
++
+     /// Ten points, and the graph umap-learn 0.6.0 builds on them with `n_neighbors=4`:
+     /// `umap.umap_.fuzzy_simplicial_set` given their exact kNN (the point first), as
+     /// `(i, j, weight)` with `i < j`. umap-learn computes in f32.
+-- 
+2.56.1
+

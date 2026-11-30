@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:03:25 -0600
+Subject: [PATCH 2/9] fix(rune-umap): floor the smoothing bandwidth at
+ umap-learn's MIN_K_DIST_SCALE
+
+umap-learn's smooth_knn_dist does not let a point's bandwidth sigma fall
+below MIN_K_DIST_SCALE = 1e-3 times its mean neighbour distance, or the
+mean distance over the whole kNN graph when the point's rho is zero
+(umap-learn 0.6.0, umap/umap_.py, MIN_K_DIST_SCALE at line 77, the floor
+at lines 415-422). rune-umap only clamped sigma at 1e-8.
+
+The floor binds when the binary search cannot reach log2(k) from above:
+several neighbours tied at rho already contribute a membership of 1 each,
+the search drives sigma towards zero, and every neighbour beyond the tie
+gets a membership of exactly 0. With the floor, those memberships are
+small but follow umap-learn's. The row mean includes the point's own zero
+distance, as umap-learn's mean over the row does.
+
+Test: bandwidth_is_floored_as_in_umap_learn builds two such rows (ties at
+rho, and all duplicates) and checks sigma against the values umap-learn
+0.6.0's smooth_knn_dist returns for them, 0.0016 and 0.0008.
+
+Behaviour change: only for points whose search ends below the floor
+(ties and duplicates); other graphs are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md    |  5 ++--
+ crates/ml/rune-umap/src/graph.rs | 44 +++++++++++++++++++++++++++++---
+ 2 files changed, 44 insertions(+), 5 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index 6db120d..3a136ea 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -169,8 +169,9 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+    `rune_umap::knn`.
+ 2. **Fuzzy simplicial set** — per point, `ρ` is the distance to the nearest
+    non-duplicate neighbour and `σ` is binary-searched so the membership
+-   strengths of its `k − 1` other neighbours sum to `log₂(k)`, as in umap-learn's
+-   `smooth_knn_dist`; the directed graph is symmetrised via fuzzy union
++   strengths of its `k − 1` other neighbours sum to `log₂(k)`, floored at `10⁻³`
++   times the mean neighbour distance, as in umap-learn's `smooth_knn_dist`; the
++   directed graph is symmetrised via fuzzy union
+    (optionally merged with a label graph).
+ 3. **Parameter fitting** — fit curve parameters `a` and `b` from `min_dist` and
+    `spread` using Adam over 300 sample points.
+diff --git a/crates/ml/rune-umap/src/graph.rs b/crates/ml/rune-umap/src/graph.rs
+index 8a68604..6649705 100644
+--- a/crates/ml/rune-umap/src/graph.rs
++++ b/crates/ml/rune-umap/src/graph.rs
+@@ -21,20 +21,36 @@ pub fn build(knn: &[Vec<(usize, f64)>], k: usize, n: usize) -> Vec<(usize, usize
+ /// via binary search so that the fuzzy memberships of the point's other
+ /// neighbours sum to `log₂(k)`.
+ ///
+-/// As umap-learn's `smooth_knn_dist`, the sum runs over columns `1..k`: column 0
+-/// is the point itself.
++/// As umap-learn's `smooth_knn_dist`, the sum runs over columns `1..k` (column 0
++/// is the point itself), and `σᵢ` is floored at `MIN_K_DIST_SCALE` times the mean
++/// distance in the row, or in the whole graph when `ρᵢ` is zero.
+ #[allow(
+     clippy::cast_precision_loss,
+     reason = "counts and indices stay far below 2^52, so the f64 conversion is exact"
+ )]
+ fn smooth_knn_distances(knn: &[Vec<(usize, f64)>], k: usize) -> (Vec<f64>, Vec<f64>) {
++    const MIN_K_DIST_SCALE: f64 = 1e-3;
+     let target = (k as f64).log2();
++    let (total, count) = knn
++        .iter()
++        .flat_map(|nbrs| nbrs.iter().map(|&(_, d)| d))
++        .fold((0.0f64, 0usize), |(s, c), d| (s + d, c + 1));
++    let global_mean = if count > 0 { total / count as f64 } else { 0.0 };
+     knn.iter()
+         .map(|neighbors| {
+             let rho = local_rho(neighbors);
+             let dists: Vec<f64> = neighbors.iter().map(|(_, d)| *d).collect();
+             let rest = dists.get(1..).unwrap_or(&[]);
+-            let sigma = find_sigma(rest, rho, target);
++            let mut sigma = find_sigma(rest, rho, target);
++            let row_mean = if dists.is_empty() {
++                0.0
++            } else {
++                dists.iter().sum::<f64>() / dists.len() as f64
++            };
++            let floor = MIN_K_DIST_SCALE * if rho > 0.0 { row_mean } else { global_mean };
++            if sigma < floor {
++                sigma = floor;
++            }
+             (sigma, rho)
+         })
+         .unzip()
+@@ -199,3 +215,25 @@ fn symmetrize(directed: Vec<(usize, usize, f64)>) -> Vec<(usize, usize, f64)> {
+         })
+         .collect()
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn bandwidth_is_floored_as_in_umap_learn() {
++        // Row 0: three neighbours tie at rho, so their memberships alone (3) exceed
++        // log2(5) and the search drives sigma towards 0; the floor is 1e-3 times the
++        // row's mean distance, (0 + 1 + 1 + 1 + 5) / 5. Row 1: all duplicates, so
++        // rho is 0 and the floor uses the whole graph's mean, 8 / 10. umap-learn
++        // 0.6.0's smooth_knn_dist gives 0.0016 and 0.0008 (in f32) for these rows.
++        let knn = vec![
++            vec![(0, 0.0), (1, 1.0), (2, 1.0), (3, 1.0), (4, 5.0)],
++            vec![(1, 0.0), (0, 0.0), (2, 0.0), (3, 0.0), (4, 0.0)],
++        ];
++        let (sigmas, rhos) = smooth_knn_distances(&knn, 5);
++        assert!((sigmas[0] - 1.6e-3).abs() < 1e-15, "{}", sigmas[0]);
++        assert!((sigmas[1] - 8e-4).abs() < 1e-15, "{}", sigmas[1]);
++        assert!((rhos[0] - 1.0).abs() < f64::EPSILON && rhos[1].abs() < f64::EPSILON);
++    }
++}
+-- 
+2.56.1
+
