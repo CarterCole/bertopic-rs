@@ -1,28 +1,20 @@
 //! End to end: the real stage crates on the 240 shared sentences, against BERTopic's
 //! topics from Python (`fixtures/shared/pipeline.json`).
 //!
-//! Not run by default. It needs the stage crates from the other units to be merged, so
-//! it is behind the `e2e` feature and `#[ignore]`:
-//!
-//! ```text
-//! cargo test -p bertopic --features e2e -- --ignored
-//! ```
-//!
-//! It loads no neural model. The embedder is `bertopic_embed::Precomputed` over the
-//! shared fixtures, which keeps the embedder present (so `language` is off, as in the
-//! Python run) without starting a model.
+//! The embedder is the real all-MiniLM-L6-v2 (`bertopic_embed::SentenceTransformer`,
+//! from the Hugging Face cache), because the representation models embed words and
+//! joined topic words that depend on the topics this fit finds. The documents start
+//! from the shared Python embeddings, which the Rust embedder matches to 1e-6.
 //!
 //! The check is loose on purpose. UMAP and HDBSCAN are not bit-reproducible across
 //! implementations, and the reduce unit measured the Rust UMAP against BERTopic's topics
-//! at an adjusted Rand index of 0.28 to 0.63 across seeds (mean 0.43, against 0.59 for
-//! umap-learn itself). The threshold below is that floor, not a parity claim.
-
-#![cfg(feature = "e2e")]
+//! at an adjusted Rand index of about 0.44 on average across seeds, against 0.59 for
+//! umap-learn itself. The threshold below is a floor, not a parity claim.
 
 use std::collections::BTreeMap;
 
 use bertopic::{BERTopic, NrTopics, Params, RepresentationModel, Stages};
-use bertopic_core::{Matrix, Representation, Topic, load_fixture, load_matrix_fixture};
+use bertopic_core::{Representation, Topic, load_fixture, load_matrix_fixture};
 
 /// Adjusted Rand index of two labelings of the same items.
 fn adjusted_rand(a: &[Topic], b: &[Topic]) -> f64 {
@@ -44,47 +36,15 @@ fn adjusted_rand(a: &[Topic], b: &[Topic]) -> f64 {
     (index - expected) / (max - expected)
 }
 
-/// The documents, the vocabulary words, and the strings BERTopic embeds during the fit
-/// (the empty string and each topic's joined words, for MMR), with their shared embeddings
-/// stacked, for the precomputed embedder.
-fn lookup_table(docs: &[String]) -> (Vec<String>, Matrix) {
-    let emb = load_matrix_fixture("shared/embeddings.json", "embeddings").expect("embeddings");
-    let words_json: serde_json::Value = load_fixture("shared/vocab_embeddings.json").expect("word fixture");
-    let words: Vec<String> = words_json["words"]
-        .as_array()
-        .expect("words")
-        .iter()
-        .map(|w| w.as_str().expect("word").to_string())
-        .collect();
-    let word_emb = load_matrix_fixture("shared/vocab_embeddings.json", "embeddings").expect("word embeddings");
-    let embedded: serde_json::Value = load_fixture("shared/embedded_strings.json").expect("embedded strings fixture");
-    let extra: Vec<String> = embedded["strings"]
-        .as_array()
-        .expect("strings")
-        .iter()
-        .map(|w| w.as_str().expect("string").to_string())
-        .collect();
-    let extra_emb = load_matrix_fixture("shared/embedded_strings.json", "embeddings").expect("embedded string embeddings");
-    let mut texts: Vec<String> = docs.to_vec();
-    texts.extend(words);
-    texts.extend(extra);
-    let mut data = emb.data().to_vec();
-    data.extend_from_slice(word_emb.data());
-    data.extend_from_slice(extra_emb.data());
-    (texts.clone(), Matrix::new(texts.len(), emb.cols(), data).expect("stacked embeddings"))
-}
-
 #[test]
-#[ignore = "needs the merged stage crates; run with --features e2e -- --ignored"]
 fn real_stages_find_topics_close_to_python() {
     let p: serde_json::Value = load_fixture("shared/pipeline.json").expect("pipeline fixture");
     let docs: Vec<String> = p["docs"].as_array().expect("docs").iter().map(|d| d.as_str().expect("doc").to_string()).collect();
     let refs: Vec<&str> = docs.iter().map(String::as_str).collect();
     let emb = load_matrix_fixture("shared/embeddings.json", "embeddings").expect("embeddings");
 
-    let (texts, vectors) = lookup_table(&docs);
-    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let precomputed = bertopic_embed::Precomputed::new(&text_refs, &vectors).expect("precomputed embedder");
+    let embedder = bertopic_embed::SentenceTransformer::from_hub("sentence-transformers/all-MiniLM-L6-v2", &bertopic_embed::cpu_device())
+        .expect("all-MiniLM-L6-v2");
 
     // The stages of the Python run: UMAP (15 neighbours, 5 components, min_dist 0, seed 42),
     // HDBSCAN (min_cluster_size 10), CountVectorizer and c-TF-IDF with their defaults, and
@@ -100,7 +60,7 @@ fn real_stages_find_topics_close_to_python() {
         ),
     ];
     let stages = Stages {
-        embedder: Some(Box::new(precomputed)),
+        embedder: Some(Box::new(embedder)),
         reducer: Box::new(bertopic_reduce::Umap::new(42).n_neighbors(15).n_components(5).min_dist(0.0)),
         clusterer: Box::new(bertopic_cluster::Hdbscan::new(10)),
         vectorizer: Box::new(bertopic_ctfidf::CountVectorizer::default()),

@@ -6,25 +6,15 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[features]
-# The end-to-end test against the real stage crates. Enable after those crates are
-# merged: `cargo test -p bertopic --features e2e -- --ignored`.
-e2e = [
-    "dep:bertopic-cluster",
-    "dep:bertopic-ctfidf",
-    "dep:bertopic-embed",
-    "dep:bertopic-reduce",
-    "dep:bertopic-represent",
-]
-
 [dependencies]
 bertopic-core.workspace = true
-bertopic-cluster = { workspace = true, optional = true }
-bertopic-ctfidf = { workspace = true, optional = true }
-bertopic-embed = { workspace = true, optional = true }
-bertopic-reduce = { workspace = true, optional = true }
-bertopic-represent = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The real stages, for the end-to-end test (tests/e2e.rs).
+bertopic-cluster.workspace = true
+bertopic-ctfidf.workspace = true
+bertopic-embed.workspace = true
+bertopic-reduce.workspace = true
+bertopic-represent.workspace = true
 serde.workspace = true
 serde_json.workspace = true

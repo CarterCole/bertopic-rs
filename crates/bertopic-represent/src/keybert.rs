@@ -19,7 +19,7 @@
 //!   [`crate::docs::SAMPLE_SEED`]), as in BERTopic.
 //!
 //! Candidate selection at ties is the one place this port cannot match BERTopic exactly
-//! from a sorted [`Csr`]: BERTopic takes the top `nr_candidate_words` with NumPy's
+//! from a sorted [`Csr`](bertopic_core::Csr): BERTopic takes the top `nr_candidate_words` with NumPy's
 //! `argpartition`, whose choice among words tied at the cut depends on its internal
 //! order. [`KeyBertInspired::candidate_words`] breaks ties by column. The
 //! [`KeyBertInspired::extract_with_candidates`] entry point takes candidate words as

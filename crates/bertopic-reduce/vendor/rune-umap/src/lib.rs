@@ -1101,8 +1101,10 @@ mod tests {
     )]
     #[test]
     fn spectral_init_on_ring_is_not_alternating() {
-        // 8 points on a circle with k = 2 give the cycle graph C8, which is
-        // bipartite. With one epoch the SGD never fires, so this is the init.
+        // 8 points on a circle with two neighbours each give the cycle graph C8,
+        // which is bipartite. With one epoch the SGD never fires, so this is the init.
+        // `n_neighbors` counts the point itself (umap-learn's convention, change 1 in
+        // CHANGES.md), so two neighbours each is `n_neighbors(3)`.
         let pts: Vec<Vec<f64>> = (0..8)
             .map(|i| {
                 let t = f64::from(i) * std::f64::consts::TAU / 8.0;
@@ -1110,7 +1112,7 @@ mod tests {
             })
             .collect();
         let f = Umap::new()
-            .n_neighbors(2)
+            .n_neighbors(3)
             .n_epochs(1)
             .random_seed(3)
             .try_fit(&pts)

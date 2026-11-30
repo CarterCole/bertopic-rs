@@ -15,7 +15,6 @@ bertopic-embed = { path = "crates/bertopic-embed" }
 bertopic-reduce = { path = "crates/bertopic-reduce" }
 bertopic-cluster = { path = "crates/bertopic-cluster" }
 bertopic-represent = { path = "crates/bertopic-represent" }
-bertopic-eval = { path = "crates/bertopic-eval" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

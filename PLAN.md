@@ -1,5 +1,8 @@
 # Plan: porting BERTopic to Rust in parallel
 
+All eight units were merged into `main` on 2026-11-29; README.md has the status and
+the known gaps.
+
 Eight units, one per crate, built at the same time in separate git worktrees and
 merged by the coordinator (the session that started them). `bertopic-core` is
 already written; every unit builds against its traits.

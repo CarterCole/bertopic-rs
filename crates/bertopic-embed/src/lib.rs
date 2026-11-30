@@ -10,7 +10,7 @@
 //!   callers who embed elsewhere.
 //!
 //! Runs on the CPU unless built with the `metal` feature and asked for a Metal
-//! device (see [`metal_device`]).
+//! device (see `metal_device`, which exists with that feature).
 
 mod bert;
 mod precomputed;

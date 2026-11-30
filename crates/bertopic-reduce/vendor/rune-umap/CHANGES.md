@@ -15,6 +15,9 @@ Made so that the fitted graph and layout follow umap-learn 0.6.0's legacy
 4. **Learning-rate schedule** (`layout.rs`, `optimize`). Epochs 0 and 1 use the initial
    rate, then it decays linearly; the previous schedule decayed one epoch early.
 
+5. **A unit test follows change 1** (`lib.rs`, `spectral_init_on_ring_is_not_alternating`).
+   Its ring needs two neighbours per point, which is now `n_neighbors(3)`.
+
 Not changed: `fit_ab` (matches umap-learn's `find_ab_params` to about 1e-6 at
 `min_dist=0`, `spread=1`), the spectral initialisation, the SGD core, and the upstream
 `try_transform` (bertopic-reduce's `transform` module replaces it).
