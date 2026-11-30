@@ -84,6 +84,37 @@ pub(crate) fn cosine_dense(a: &[f64], b: &[f64]) -> f64 {
     if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) }
 }
 
+/// The condensed `1 - cosine` distances between the given rows of `c`, without making the
+/// rows dense: row `i` is spread into a buffer and each later row's entries look it up.
+/// Columns are strictly increasing in each row, so a dot product adds the same nonzero
+/// products in the same order as the sum over every column does, and each norm is the
+/// same sum of squares. The distances are therefore those of [`cosine_dense`] on the
+/// dense rows, to the bit (the zero products that sum skips can only change the sign of
+/// a zero dot product, and `1 - 0` is `1 - -0`).
+pub(crate) fn sparse_cosine_distances(c: &Csr, rows: std::ops::Range<usize>) -> Vec<f64> {
+    let (from, n) = (rows.start, rows.len());
+    let norms: Vec<f64> = rows.map(|r| norm(c.row(r).1)).collect();
+    let mut condensed = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+    let mut spread = vec![0.0f64; c.cols()];
+    for i in 0..n {
+        let (ii, iv) = c.row(from + i);
+        for (&k, &v) in ii.iter().zip(iv) {
+            spread[k] = v;
+        }
+        for j in i + 1..n {
+            let (ji, jv) = c.row(from + j);
+            let dot: f64 = ji.iter().zip(jv).map(|(&k, &y)| spread[k] * y).sum();
+            let (na, nb) = (norms[i], norms[j]);
+            let cosine = if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) };
+            condensed.push(1.0 - cosine);
+        }
+        for &k in ii {
+            spread[k] = 0.0;
+        }
+    }
+    condensed
+}
+
 /// The best `n` words of each row of `c` (topics x vocabulary), best first, as
 /// BERTopic's `_extract_words_per_topic` builds them: a row with fewer than `n`
 /// positive entries is padded with `("", 1e-5)`. Ties are broken by column order.
@@ -118,8 +149,48 @@ pub(crate) fn top_words(c: &Csr, words: &[String], n: usize) -> Vec<Vec<(String,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A sparse matrix with a fixed pseudo-random pattern, including negative values (as
+    /// bm25 weighting can give) and an empty row (row 2).
+    pub(crate) fn sparse(rows: usize, cols: usize, seed: u64) -> Csr {
+        let mut state = seed;
+        let mut next = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let dense: Vec<Vec<f64>> = (0..rows)
+            .map(|r| {
+                (0..cols)
+                    .map(|_| {
+                        let x = next();
+                        if r == 2 || x < 0.7 { 0.0 } else { (next() - 0.2) * 3.0 }
+                    })
+                    .collect()
+            })
+            .collect();
+        Csr::from_dense(&dense, cols).unwrap()
+    }
+
+    #[test]
+    fn sparse_distances_are_the_dense_ones_to_the_bit() {
+        let c = sparse(12, 300, 7);
+        let dense = c.to_dense();
+        for from in [0, 1] {
+            let got = sparse_cosine_distances(&c, from..c.rows());
+            let mut want = Vec::new();
+            for i in from..c.rows() {
+                for j in i + 1..c.rows() {
+                    want.push(1.0 - cosine_dense(&dense[i], &dense[j]));
+                }
+            }
+            assert_eq!(got.len(), want.len());
+            for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g.to_bits(), w.to_bits(), "pair {k}: {g} vs {w}");
+            }
+        }
+    }
 
     #[test]
     fn tokenizer_matches_scikit_learn_default_pattern() {

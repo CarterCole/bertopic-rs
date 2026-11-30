@@ -9,9 +9,9 @@ use bertopic_core::{
     Vectorizer, Weighting, OUTLIER,
 };
 
-use crate::linkage::average_linkage;
+use crate::linkage::{average_linkage, square};
 use crate::rng::sample_by_topic;
-use crate::text::{cosine_dense, cosine_sparse, norm, preprocess, top_words};
+use crate::text::{cosine_dense, cosine_sparse, norm, preprocess, sparse_cosine_distances, top_words};
 
 /// How many topics to end with: a count, or `Auto`, which merges topics by running
 /// HDBSCAN on their embeddings (BERTopic's `nr_topics="auto"`).
@@ -511,19 +511,11 @@ impl BERTopic {
     /// `_auto_reduce_topics`: HDBSCAN (`min_cluster_size=2`) on the normalised topic
     /// vectors. Each cluster takes its lowest topic id; unclustered topics keep theirs.
     fn auto_mapping(&mut self, use_ctfidf: bool) -> Result<BTreeMap<Topic, Topic>> {
-        let (ids, outliers, rows, topics) = {
+        let (ids, outliers, matrix, topics) = {
             let f = self.fitted()?;
             let outliers = usize::from(f.topic_ids.first() == Some(&OUTLIER));
-            (f.topic_ids.clone(), outliers, topic_representation(f, use_ctfidf), f.topics.clone())
+            (f.topic_ids.clone(), outliers, normalised_topic_vectors(f, use_ctfidf, outliers)?, f.topics.clone())
         };
-        let normalised: Vec<Vec<f32>> = rows[outliers..]
-            .iter()
-            .map(|row| {
-                let n = norm(row);
-                row.iter().map(|v| if n > 0.0 { (v / n) as f32 } else { *v as f32 }).collect()
-            })
-            .collect();
-        let matrix = Matrix::from_rows(&normalised)?;
         let clusterer = self
             .stages
             .reduction_clusterer
@@ -888,22 +880,66 @@ fn keyword_embeddings(embedder: &dyn Embedder, words: &TopicWords, top_n: usize)
     Matrix::new(topics.len(), d, data)
 }
 
-/// The topic vectors used to decide which topics to merge: the c-TF-IDF rows if
-/// `use_ctfidf` (or there are no topic embeddings), else the topic embeddings.
-pub(crate) fn topic_representation(f: &Fitted, use_ctfidf: bool) -> Vec<Vec<f64>> {
-    match (&f.topic_embeddings, use_ctfidf) {
-        (Some(e), false) => (0..e.rows()).map(|r| e.row(r).iter().map(|v| *v as f64).collect()).collect(),
-        _ => (0..f.c_tf_idf.rows())
-            .map(|r| {
-                let mut dense = vec![0f64; f.c_tf_idf.cols()];
-                let (idx, val) = f.c_tf_idf.row(r);
-                for (&j, &v) in idx.iter().zip(val) {
-                    dense[j] = v;
-                }
-                dense
-            })
-            .collect(),
+/// The topic embeddings, if they are what decides which topics to merge: unless
+/// `use_ctfidf` is set or there are none, in which case the c-TF-IDF rows decide
+/// (BERTopic's `select_topic_representation`).
+fn chosen_embeddings(f: &Fitted, use_ctfidf: bool) -> Option<&Matrix> {
+    f.topic_embeddings.as_ref().filter(|_| !use_ctfidf)
+}
+
+/// The condensed `1 - cosine` distances between the `n` topics after the outlier: their
+/// embeddings when `use_ctfidf` is false and there are some, else their c-TF-IDF rows,
+/// which stay sparse (see [`sparse_cosine_distances`]).
+pub(crate) fn topic_distances(f: &Fitted, use_ctfidf: bool, outliers: usize, n: usize) -> Vec<f64> {
+    let Some(e) = chosen_embeddings(f, use_ctfidf) else {
+        return sparse_cosine_distances(&f.c_tf_idf, outliers..outliers + n);
+    };
+    let rows: Vec<Vec<f64>> = (outliers..outliers + n)
+        .map(|r| e.row(r).iter().map(|v| f64::from(*v)).collect())
+        .collect();
+    let mut condensed = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+    for i in 0..n {
+        for j in i + 1..n {
+            condensed.push(1.0 - cosine_dense(&rows[i], &rows[j]));
+        }
     }
+    condensed
+}
+
+/// The topic vectors after the outlier, scaled to unit length (scikit-learn's
+/// `normalize` in `_auto_reduce_topics`), as the matrix the reduction clusterer takes.
+/// Zero rows stay zero.
+fn normalised_topic_vectors(f: &Fitted, use_ctfidf: bool, outliers: usize) -> Result<Matrix> {
+    let Some(e) = chosen_embeddings(f, use_ctfidf) else {
+        return normalised_rows(&f.c_tf_idf, outliers..f.c_tf_idf.rows());
+    };
+    let rows: Vec<Vec<f32>> = (outliers..e.rows())
+        .map(|r| {
+            let row: Vec<f64> = e.row(r).iter().map(|v| f64::from(*v)).collect();
+            let n = norm(&row);
+            row.iter().map(|v| if n > 0.0 { (v / n) as f32 } else { *v as f32 }).collect()
+        })
+        .collect();
+    Matrix::from_rows(&rows)
+}
+
+/// The given rows of `c` scaled to unit length, written as dense f32 rows straight from
+/// their entries. A row's norm is the sum of squares of its dense form (the zeros add
+/// nothing), so the matrix is the one normalising the dense rows gives, to the bit.
+fn normalised_rows(c: &Csr, rows: std::ops::Range<usize>) -> Result<Matrix> {
+    let n_rows = rows.len();
+    // An empty matrix is 0x0, as `Matrix::from_rows` makes it.
+    let width = if n_rows == 0 { 0 } else { c.cols() };
+    let mut data = vec![0f32; n_rows * width];
+    for (i, r) in rows.enumerate() {
+        let (idx, val) = c.row(r);
+        let n = norm(val);
+        let out = &mut data[i * width..(i + 1) * width];
+        for (&j, &v) in idx.iter().zip(val) {
+            out[j] = if n > 0.0 { (v / n) as f32 } else { v as f32 };
+        }
+    }
+    Matrix::new(n_rows, width, data)
 }
 
 /// `_reduce_to_n_topics`: the mapping from each topic to its cluster, where clusters
@@ -914,15 +950,8 @@ fn agglomerate(f: &Fitted, n: usize, use_ctfidf: bool) -> Result<BTreeMap<Topic,
         .checked_sub(outliers)
         .filter(|k| *k > 0)
         .ok_or_else(|| bertopic_core::Error::Param(format!("cannot reduce to {n} topics")))?;
-    let rows = topic_representation(f, use_ctfidf);
-    let rows = &rows[outliers..];
-    let dist: Vec<Vec<f64>> = (0..rows.len())
-        .map(|i| {
-            (0..rows.len())
-                .map(|j| if i == j { 0.0 } else { 1.0 - cosine_dense(&rows[i], &rows[j]) })
-                .collect()
-        })
-        .collect();
+    let m = chosen_embeddings(f, use_ctfidf).map_or(f.c_tf_idf.rows(), Matrix::rows) - outliers;
+    let dist = square(&topic_distances(f, use_ctfidf, outliers, m), m);
     let labels = average_linkage(&dist, k);
     let position: BTreeMap<Topic, usize> = f.topic_ids[outliers..].iter().copied().zip(0..).collect();
     Ok(unique_sorted(&f.topics)
@@ -975,4 +1004,50 @@ fn representative_docs(
         out.insert(topic, order[..k].iter().map(|&o| docs[rows[o]].to_string()).collect());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::tests::sparse;
+
+    #[test]
+    fn agglomerate_distances_are_the_dense_ones_to_the_bit() {
+        // What `agglomerate` used to build: the dense rows, 1 - cosine for every ordered
+        // pair, 0 on the diagonal.
+        let c = sparse(12, 300, 5);
+        let dense = c.to_dense();
+        for from in [0, 1] {
+            let rows = &dense[from..];
+            let n = rows.len();
+            let got = square(&sparse_cosine_distances(&c, from..c.rows()), n);
+            for i in 0..n {
+                for j in 0..n {
+                    let want = if i == j { 0.0 } else { 1.0 - cosine_dense(&rows[i], &rows[j]) };
+                    assert_eq!(got[i][j].to_bits(), want.to_bits(), "({i}, {j}) from {from}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn normalised_rows_are_the_dense_ones_to_the_bit() {
+        // What `auto_mapping` used to build: the dense rows, each divided by its norm.
+        let c = sparse(12, 300, 9);
+        let dense = c.to_dense();
+        for from in [0, 1, c.rows()] {
+            let want: Vec<Vec<f32>> = dense[from..]
+                .iter()
+                .map(|row| {
+                    let n = norm(row);
+                    row.iter().map(|v| if n > 0.0 { (v / n) as f32 } else { *v as f32 }).collect()
+                })
+                .collect();
+            let want = Matrix::from_rows(&want).unwrap();
+            let got = normalised_rows(&c, from..c.rows()).unwrap();
+            assert_eq!((got.rows(), got.cols()), (want.rows(), want.cols()), "from {from}");
+            let bits = |m: &Matrix| m.data().iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&got), bits(&want), "from {from}");
+        }
+    }
 }

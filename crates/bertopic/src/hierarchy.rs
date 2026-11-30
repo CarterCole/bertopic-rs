@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 
 use bertopic_core::{Csr, Error, Result, Topic, TopicContext, TopicWords, OUTLIER};
 
-use crate::linkage::{optimal_leaf_flips, ward};
-use crate::model::{BERTopic, Fitted};
-use crate::text::{cosine_dense, norm, preprocess, top_words};
+use crate::linkage::{optimal_leaf_flips, square, ward};
+use crate::model::{BERTopic, topic_distances};
+use crate::text::{preprocess, top_words};
 
 /// One merge of the hierarchy: a row of BERTopic's `hierarchical_topics` table.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,54 +39,6 @@ pub struct HierarchyRow {
 /// The first five words of a topic, joined with `_` (BERTopic's `"_".join(...)[:5]`).
 fn name_of(words: &[(String, f32)]) -> String {
     words.iter().take(5).map(|(w, _)| w.as_str()).collect::<Vec<_>>().join("_")
-}
-
-/// The condensed `1 - cosine` distances between the topics (outlier excluded): their
-/// embeddings when `use_ctfidf` is false and there are some, else their c-TF-IDF rows.
-fn topic_distances(f: &Fitted, use_ctfidf: bool, outliers: usize, n: usize) -> Vec<f64> {
-    if f.topic_embeddings.is_none() || use_ctfidf {
-        return sparse_cosine_distances(&f.c_tf_idf, outliers..outliers + n);
-    }
-    let rows = crate::model::topic_representation(f, use_ctfidf);
-    let rows = &rows[outliers..];
-    let mut condensed = Vec::with_capacity(n * n.saturating_sub(1) / 2);
-    for i in 0..n {
-        for j in i + 1..n {
-            condensed.push(1.0 - cosine_dense(&rows[i], &rows[j]));
-        }
-    }
-    condensed
-}
-
-/// The condensed `1 - cosine` distances between the given rows of `c`, without making the
-/// rows dense: row `i` is spread into a buffer and each later row's entries look it up.
-/// Columns are strictly increasing in each row, so a dot product adds the same nonzero
-/// products in the same order as the sum over every column does, and each norm is the
-/// same sum of squares. The distances are therefore those of [`cosine_dense`] on the
-/// dense rows, to the bit (the zero products that sum skips can only change the sign of
-/// a zero dot product, and `1 - 0` is `1 - -0`).
-fn sparse_cosine_distances(c: &Csr, rows: std::ops::Range<usize>) -> Vec<f64> {
-    let (from, n) = (rows.start, rows.len());
-    let norms: Vec<f64> = rows.map(|r| norm(c.row(r).1)).collect();
-    let mut condensed = Vec::with_capacity(n * n.saturating_sub(1) / 2);
-    let mut spread = vec![0.0f64; c.cols()];
-    for i in 0..n {
-        let (ii, iv) = c.row(from + i);
-        for (&k, &v) in ii.iter().zip(iv) {
-            spread[k] = v;
-        }
-        for j in i + 1..n {
-            let (ji, jv) = c.row(from + j);
-            let dot: f64 = ji.iter().zip(jv).map(|(&k, &y)| spread[k] * y).sum();
-            let (na, nb) = (norms[i], norms[j]);
-            let cosine = if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) };
-            condensed.push(1.0 - cosine);
-        }
-        for &k in ii {
-            spread[k] = 0.0;
-        }
-    }
-    condensed
 }
 
 /// The summed counts of each merge, as BERTopic's `bow[clustered_topics].sum(axis=0)`.
@@ -180,15 +132,7 @@ impl BERTopic {
 
         // Ward's linkage on the condensed 1 - cosine distances.
         let condensed = topic_distances(f, use_ctfidf, outliers, n);
-        let mut square = vec![vec![0.0f64; n]; n];
-        let mut k = 0;
-        for i in 0..n {
-            for j in i + 1..n {
-                square[i][j] = condensed[k];
-                square[j][i] = condensed[k];
-                k += 1;
-            }
-        }
+        let square = square(&condensed, n);
         let merges = ward(&condensed, n);
         let right_first = optimal_leaf_flips(&merges, n, &square);
 
@@ -380,46 +324,7 @@ fn render(out: &mut String, cx: &RenderCtx<'_>, node: i64, grandpa: Option<i64>,
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A sparse matrix with a fixed pseudo-random pattern, including negative values (as
-    /// bm25 weighting can give) and an empty row.
-    fn sparse(rows: usize, cols: usize, seed: u64) -> Csr {
-        let mut state = seed;
-        let mut next = || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (state >> 33) as f64 / (1u64 << 31) as f64
-        };
-        let dense: Vec<Vec<f64>> = (0..rows)
-            .map(|r| {
-                (0..cols)
-                    .map(|_| {
-                        let x = next();
-                        if r == 2 || x < 0.7 { 0.0 } else { (next() - 0.2) * 3.0 }
-                    })
-                    .collect()
-            })
-            .collect();
-        Csr::from_dense(&dense, cols).unwrap()
-    }
-
-    #[test]
-    fn sparse_distances_are_the_dense_ones_to_the_bit() {
-        let c = sparse(12, 300, 7);
-        let dense = c.to_dense();
-        for from in [0, 1] {
-            let got = sparse_cosine_distances(&c, from..c.rows());
-            let mut want = Vec::new();
-            for i in from..c.rows() {
-                for j in i + 1..c.rows() {
-                    want.push(1.0 - cosine_dense(&dense[i], &dense[j]));
-                }
-            }
-            assert_eq!(got.len(), want.len());
-            for (k, (g, w)) in got.iter().zip(&want).enumerate() {
-                assert_eq!(g.to_bits(), w.to_bits(), "pair {k}: {g} vs {w}");
-            }
-        }
-    }
+    use crate::text::tests::sparse;
 
     #[test]
     fn merged_counts_are_the_row_sums_in_topic_order() {

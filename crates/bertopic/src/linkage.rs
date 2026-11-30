@@ -2,6 +2,21 @@
 //! `k` clusters: the merge rule of `AgglomerativeClustering(linkage="average")` that
 //! BERTopic uses to reduce topics to `nr_topics`.
 
+/// The square form of `n` points' condensed distances (scipy's `squareform`): both
+/// halves, and 0 on the diagonal.
+pub(crate) fn square(condensed: &[f64], n: usize) -> Vec<Vec<f64>> {
+    let mut square = vec![vec![0.0f64; n]; n];
+    let mut k = 0;
+    for i in 0..n {
+        for j in i + 1..n {
+            square[i][j] = condensed[k];
+            square[j][i] = condensed[k];
+            k += 1;
+        }
+    }
+    square
+}
+
 /// Labels `0..k` for each point. Each merge joins the two clusters with the smallest
 /// average distance, and the distance to the merged cluster is the size-weighted
 /// mean of the two (the Lance-Williams update for average linkage). Requires `k >= 1`.
