@@ -20,11 +20,11 @@ const K: usize = 15;
 const SEED: u64 = 42;
 
 // Floors, set a little below the measured values (see the crate docs).
-const MIN_NEIGHBOUR_OVERLAP: f64 = 0.80;
-const MIN_TRUSTWORTHINESS: f64 = 0.89;
+const MIN_NEIGHBOUR_OVERLAP: f64 = 0.85;
+const MIN_TRUSTWORTHINESS: f64 = 0.90;
 const MIN_TRANSFORM_OVERLAP: f64 = 0.42;
 const MIN_TRAINING_SELF_NEAREST: f64 = 0.95;
-const MIN_TRAINING_SUBSET_SELF_NEAREST: f64 = 0.58;
+const MIN_TRAINING_SUBSET_SELF_NEAREST: f64 = 0.65;
 
 fn docs() -> Matrix {
     load_matrix_fixture("shared/embeddings.json", "embeddings").unwrap()

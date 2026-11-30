@@ -116,6 +116,7 @@ mod nnd;
 mod params;
 mod quality;
 mod rng;
+mod spectral;
 mod supervised;
 
 pub use distance::{Metric, ParseMetricError};
@@ -413,9 +414,11 @@ impl Umap {
 
     /// Whether to use spectral initialisation (default: `true`).
     ///
-    /// Spectral init places points using the leading eigenvectors of the normalised
-    /// graph Laplacian, which often produces better convergence. Falls back to random
-    /// init when the graph is disconnected.
+    /// Spectral init places points using the eigenvectors of the normalised graph
+    /// Laplacian with the smallest non-trivial eigenvalues, as umap-learn's
+    /// `spectral_layout` does; a disconnected graph is laid out component by component.
+    /// Either initialisation is then scaled as umap-learn's legacy pipeline scales it
+    /// (see [`Umap::try_initial_layout`]).
     ///
     /// # Example
     ///
@@ -630,11 +633,40 @@ impl Umap {
         Ok(())
     }
 
-    fn fit_inner(
+    /// The fuzzy graph [`Umap::try_fit`] optimises: undirected edges `(i, j, weight)`
+    /// with `i < j`, sorted, after umap-learn's pruning (edges lighter than
+    /// `max_weight / n_epochs` are dropped; the SGD would never sample them).
+    ///
+    /// # Errors
+    ///
+    /// As [`Umap::try_fit`].
+    pub fn try_graph(&self, points: &[Vec<f64>]) -> Result<Vec<(usize, usize, f64)>, UmapError> {
+        Ok(self.graph_stage(points, None)?.edges)
+    }
+
+    /// The layout the SGD in [`Umap::try_fit`] starts from, one row per point: the
+    /// spectral layout (or uniform noise, with `spectral_init(false)`) scaled so its
+    /// largest `|x|` is 10, with umap-learn's `N(0, 1e-4)` noise, then each column
+    /// min-max scaled to `[0, 10]`, as umap-learn's legacy pipeline does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Umap::try_fit`].
+    pub fn try_initial_layout(&self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, UmapError> {
+        let mut g = self.graph_stage(points, None)?;
+        let flat = self.initial_layout(points, &g.edges, &mut g.rng);
+        Ok(flat
+            .chunks_exact(self.n_components)
+            .map(<[f64]>::to_vec)
+            .collect())
+    }
+
+    /// Validates the input and builds the fuzzy graph.
+    fn graph_stage(
         &self,
         points: &[Vec<f64>],
         labels: Option<&[Option<i64>]>,
-    ) -> Result<FittedUmap, UmapError> {
+    ) -> Result<GraphStage, UmapError> {
         self.validate_params()?;
         let n_features = quality::validate_matrix(points)?;
         let n = points.len();
@@ -667,9 +699,8 @@ impl Umap {
             });
         }
 
-        let n_epochs = self.n_epochs.unwrap_or(if n <= 10_000 { 500 } else { 200 });
-        let n_transform_epochs = self.n_transform_epochs.unwrap_or(100);
-        let (a, b) = params::fit_ab(self.min_dist, self.spread);
+        let default_epochs = if n <= 10_000 { 500 } else { 200 };
+        let n_epochs = self.n_epochs.unwrap_or(default_epochs);
 
         let mut rng = rng::Rng::new(self.random_seed);
         let exact = match self.knn_method {
@@ -701,11 +732,64 @@ impl Umap {
 
         edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
 
-        let mut flat = if self.use_spectral_init {
-            layout::spectral_init(&edges, n, self.n_components, &mut rng)
+        // umap-learn's simplicial_set_embedding drops edges lighter than max / n_epochs
+        // (max / default_epochs for n_epochs <= 10) before the initialisation.
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "epoch counts stay far below 2^52"
+        )]
+        let prune_epochs = if n_epochs > 10 {
+            n_epochs
         } else {
-            layout::init_random(n, self.n_components, &mut rng)
+            default_epochs
+        } as f64;
+        let max_w = edges.iter().map(|e| e.2).fold(0.0_f64, f64::max);
+        edges.retain(|e| e.2 >= max_w / prune_epochs);
+
+        Ok(GraphStage {
+            n_features,
+            n_epochs,
+            edges,
+            rng,
+        })
+    }
+
+    /// umap-learn's initial layout for the (pruned) graph; see [`Umap::try_initial_layout`].
+    fn initial_layout(
+        &self,
+        points: &[Vec<f64>],
+        edges: &[(usize, usize, f64)],
+        rng: &mut rng::Rng,
+    ) -> Vec<f64> {
+        let n = points.len();
+        let mut flat = if self.use_spectral_init {
+            let mut flat =
+                spectral::spectral_layout(points, self.metric, edges, n, self.n_components, rng);
+            spectral::noisy_scale(&mut flat, rng);
+            flat
+        } else {
+            layout::init_random(n, self.n_components, rng)
         };
+        spectral::rescale_columns(&mut flat, self.n_components);
+        flat
+    }
+
+    fn fit_inner(
+        &self,
+        points: &[Vec<f64>],
+        labels: Option<&[Option<i64>]>,
+    ) -> Result<FittedUmap, UmapError> {
+        let GraphStage {
+            n_features,
+            n_epochs,
+            edges,
+            mut rng,
+        } = self.graph_stage(points, labels)?;
+        let n = points.len();
+        let n_transform_epochs = self.n_transform_epochs.unwrap_or(100);
+        let (a, b) = params::fit_ab(self.min_dist, self.spread);
+
+        let mut flat = self.initial_layout(points, &edges, &mut rng);
 
         layout::optimize(
             &mut flat,
@@ -743,6 +827,14 @@ impl Umap {
             random_seed: self.random_seed,
         })
     }
+}
+
+/// The validated input's fuzzy graph, and the generator state after building it.
+struct GraphStage {
+    n_features: usize,
+    n_epochs: usize,
+    edges: Vec<(usize, usize, f64)>,
+    rng: rng::Rng,
 }
 
 /// Puts each point first in its own neighbour list, at distance 0, as umap-learn's

@@ -7,9 +7,11 @@
 //! from the shared Python embeddings, which the Rust embedder matches to 1e-6.
 //!
 //! The check is loose on purpose. UMAP and HDBSCAN are not bit-reproducible across
-//! implementations, and the reduce unit measured the Rust UMAP against BERTopic's topics
-//! at an adjusted Rand index of about 0.44 on average across seeds, against 0.59 for
-//! umap-learn itself. The threshold below is a floor, not a parity claim.
+//! implementations: the Rust UMAP draws its own random numbers, so seed 42 here is not
+//! umap-learn's seed 42. Over seeds 1 to 50 the reduce unit measured HDBSCAN on the Rust
+//! UMAP against BERTopic's topics at a mean adjusted Rand index of 0.56, against 0.58 for
+//! umap-learn's own output; seed 42 gives 0.44. The threshold below is a floor, not a
+//! parity claim.
 
 use std::collections::BTreeMap;
 

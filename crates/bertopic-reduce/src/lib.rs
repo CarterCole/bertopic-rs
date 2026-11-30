@@ -16,12 +16,15 @@
 //! umap-rs (no seed, no cosine, no transform), fast-umap (its seed is fixed at 9999),
 //! annembed (no seed).
 //!
-//! The vendored copy changes four things so that the graph follows umap-learn 0.6.0's
-//! legacy pipeline (the one the reference fixtures use): the kNN counts the point itself
-//! among `n_neighbors`, the smoothing skips that self column and floors its bandwidth,
-//! self edges carry no weight, and the learning rate decays as umap-learn's does. Its
-//! `fit_ab` matches umap-learn's curve fit to about 1e-6. Before those changes the
-//! parity numbers below were 0.835 and 0.434; after them, 0.848 and 0.440.
+//! The vendored copy is patched so that the graph and layout follow umap-learn 0.6.0's
+//! legacy pipeline (the one the reference fixtures use; `CHANGES.md` lists each change).
+//! The graph: the kNN counts the point itself among `n_neighbors`, the smoothing skips
+//! that self column and floors its bandwidth, self edges carry no weight, and edges below
+//! `max / n_epochs` are pruned; it then matches umap-learn's edge for edge, weights within
+//! 4e-7 (`tests/spectral.rs`). The initialisation is a port of umap-learn's
+//! `spectral_layout` and scaling; it spans scipy's eigenvectors to 1.3e-4 rad. The SGD
+//! samples both directions of every edge with umap-learn's negative-sample schedule and
+//! learning-rate decay. Its `fit_ab` matches umap-learn's curve fit to about 1e-6.
 //!
 //! # The transform: umap-learn's, in this crate
 //!
@@ -44,32 +47,38 @@
 //! described below.
 //!
 //! - **15-nearest-neighbour overlap** of the fit with umap-learn's output (Euclidean, mean
-//!   fraction shared): **0.848** (test floor 0.80). Against the input cosine neighbourhoods:
-//!   0.532 for Rust, 0.556 for umap-learn.
-//! - **Trustworthiness** (k = 15, cosine in the input): **0.901**; umap-learn **0.912**;
-//!   PCA(5) **0.833** (test floor 0.89). The score agrees with sklearn's on umap-learn's
+//!   fraction shared): **0.877** (test floor 0.85). Against the input cosine neighbourhoods:
+//!   0.544 for Rust, 0.556 for umap-learn.
+//! - **Trustworthiness** (k = 15, cosine in the input): **0.910**; umap-learn **0.912**;
+//!   PCA(5) **0.833** (test floor 0.90). The score agrees with sklearn's on umap-learn's
 //!   output to 1e-4 before it is used on the Rust output.
 //! - **HDBSCAN ARI** against BERTopic's topics (Python `hdbscan`, `min_cluster_size = 10`),
-//!   for seeds 1 to 5: Rust **0.399, 0.425, 0.474, 0.446, 0.454** (mean **0.440**);
-//!   umap-learn **0.646, 0.611, 0.575, 0.625, 0.509** (mean **0.593**). umap-learn with
-//!   random instead of spectral initialisation gives mean 0.526 (one outlier at 0.167).
-//!   Reproduce with `pyref/bertopic-reduce.py --hdbscan-check` on the file written by the
-//!   ignored test `write_umap_output_for_hdbscan_check`.
+//!   for seeds 1 to 5: Rust **0.589, 0.611, 0.656, 0.472, 0.520** (mean **0.570**);
+//!   umap-learn **0.646, 0.611, 0.575, 0.625, 0.509** (mean **0.593**). Five seeds are
+//!   too few to compare (standard deviation about 0.1 per seed): over seeds 1 to 50
+//!   without 42 (umap-learn's seed 42 is BERTopic's reference run, ARI 1), Rust **0.562**,
+//!   umap-learn **0.578**, a difference of 0.016 with a standard error of 0.021. Before
+//!   the SGD and initialisation patches, Rust scored 0.442 on the same seeds. umap-learn
+//!   with random instead of spectral initialisation scores 0.576, so the start matters
+//!   little here. Reproduce with `pyref/bertopic-reduce.py --hdbscan-check` on the file
+//!   written by the ignored test `write_umap_output_for_hdbscan_check`.
 //! - **Determinism**: the same seed gives bit-identical embeddings and transforms (tested);
 //!   a different seed changes the output (tested).
 //! - **Transform, on this crate's fit**: 100 held-out vocabulary embeddings, 15-NN overlap
-//!   with their input neighbours **0.438** (umap-learn 0.449 on its own fit; floor 0.42).
+//!   with their input neighbours **0.433** (umap-learn 0.449 on its own fit; floor 0.42).
 //!   Training documents transformed as one batch return to their own points, **1.000**
 //!   (umap-learn 1.000 through the same shortcut; floor 0.95). Without the shortcut (239
-//!   documents), **0.619** (umap-learn **0.686**; floor 0.58).
+//!   documents), **0.703** (umap-learn **0.686**; floor 0.65).
 //! - **Transform, on umap-learn's fit** (unit test
 //!   `port_on_umap_learns_fit_agrees_with_umap_learns_transform`): held-out 15-NN overlap
 //!   **0.449**, the mean over seeds 42 to 46 (umap-learn 0.449; range 0.444 to 0.453);
 //!   the 239-document self-nearest fraction **0.682** (umap-learn 0.686). The median
 //!   difference between this port's placements and umap-learn's is 0.160, against 0.154
 //!   between two seeds of this port, so the difference is the sampling noise.
-//! - **Run time** on the 240 documents: a UMAP fit takes about 90 ms; PCA(5) about 170 ms
-//!   (`fit_time_on_240_documents`, ignored by default).
+//! - **Run time** on the 240 documents: a UMAP fit takes about 165 ms (the spectral
+//!   initialisation 2.5 ms of it; the SGD samples every edge from both ends, as
+//!   umap-learn's does); PCA(5) about 130 ms (`fit_time_on_240_documents`, ignored by
+//!   default).
 //!
 //! PCA matches scikit-learn's `PCA(n_components=5, svd_solver="full")`: components (same
 //! signs, `svd_flip` convention) within 1e-4, mean and explained variance within 1e-6
@@ -78,16 +87,11 @@
 //!
 //! # Gaps against umap-learn
 //!
-//! - **Cluster structure is still short.** With the graph now matched, HDBSCAN agrees with
-//!   BERTopic's topics less than umap-learn's output does (0.440 against 0.593 over seeds
-//!   1 to 5). The spectral initialisation is the likely cause: umap-learn's random
-//!   initialisation scores 0.526, so its spectral start adds about 0.07, and rune-umap's
-//!   spectral start has not been compared with scipy's eigensolver. The layout's negative
-//!   sampling and epoch bookkeeping are the other candidates. Closing the gap means porting
-//!   umap-learn's `spectral_layout` (checked against scipy's eigenvectors on this graph),
-//!   then the legacy SGD itself; my estimate is one to two days for the first and about a
-//!   week for a full port of the graph and layout into this crate, which would replace the
-//!   vendored copy.
+//! - **Random streams.** The SGD's negative samples and the initial noise come from
+//!   rune-umap's xorshift generator, not NumPy's `RandomState` and umap-learn's per-vertex
+//!   `tau_rand` states, and the layout is computed in f64 where umap-learn's is f32. So a
+//!   seed gives a different embedding from umap-learn's with the same seed, drawn from the
+//!   same distribution as far as the ARI over 49 seeds can tell.
 //! - **Neighbour search** is exact brute force in both the fit (up to 4,096 rows) and the
 //!   transform. umap-learn uses pynndescent, which is approximate for large inputs.
 //! - **Not exposed**: `init` other than spectral or random, `spread`, `n_epochs` and the

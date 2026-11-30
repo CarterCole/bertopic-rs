@@ -17,138 +17,6 @@ pub fn init_random(n: usize, n_components: usize, rng: &mut Rng) -> Vec<f64> {
         .collect()
 }
 
-/// Spectral initialisation using the normalised graph Laplacian eigenvectors.
-///
-/// Finds the eigenvectors of `A = D^(-1/2) W D^(-1/2)` for the `nc` largest
-/// eigenvalues after the trivial one (the smallest non-trivial eigenvectors of
-/// the normalised Laplacian), scaled to `[−10, 10]`.
-///
-/// Power iteration runs on `(I + A) / 2` rather than on `A`. The spectrum of
-/// `A` lies in `[−1, 1]`, and plain power iteration picks the eigenvalue with
-/// the largest magnitude, so on a bipartite graph (a ring, a grid) it would
-/// lock onto `−1` and give a coordinate that just alternates between
-/// neighbours. The shift maps the spectrum to `[0, 1]` in the same order.
-/// Falls back to random initialisation when the graph is disconnected.
-pub fn spectral_init(
-    edges: &[(usize, usize, f64)],
-    n: usize,
-    nc: usize,
-    rng: &mut Rng,
-) -> Vec<f64> {
-    // Need nc + 1 eigenvectors of an n×n operator; tiny inputs or a
-    // disconnected graph fall back to random initialisation.
-    if nc + 1 >= n || !is_connected(edges, n) {
-        return init_random(n, nc, rng);
-    }
-
-    // Build degree vector and symmetrically-normalised adjacency
-    let mut degree = vec![0.0f64; n];
-    for &(i, j, w) in edges {
-        degree[i] += w;
-        degree[j] += w;
-    }
-    let d_inv_sqrt: Vec<f64> = degree
-        .iter()
-        .map(|&d| if d > 0.0 { 1.0 / d.sqrt() } else { 0.0 })
-        .collect();
-
-    // The trivial eigenvector (eigenvalue 1) of a connected graph is
-    // sqrt(degree), so start from it and deflate it out of every other vector.
-    let mut trivial: Vec<f64> = degree.iter().map(|d| d.sqrt()).collect();
-    normalize(&mut trivial);
-
-    // Power iteration with Gram-Schmidt deflation for the next nc eigenvectors.
-    let iters = 300;
-    let mut found: Vec<Vec<f64>> = Vec::with_capacity(nc + 1);
-    found.push(trivial);
-
-    for _ in 0..nc {
-        // Random start
-        let mut v: Vec<f64> = (0..n).map(|_| rng.next_f64() - 0.5).collect();
-        orthogonalize(&mut v, &found);
-        normalize(&mut v);
-
-        for _ in 0..iters {
-            // v ← (v + A·v) / 2  (sparse matvec on the shifted operator)
-            let mut w_vec = v.clone();
-            for &(i, j, w) in edges {
-                let wi = d_inv_sqrt[i] * w * d_inv_sqrt[j];
-                w_vec[i] = wi.mul_add(v[j], w_vec[i]);
-                w_vec[j] = wi.mul_add(v[i], w_vec[j]);
-            }
-            for x in &mut w_vec {
-                *x *= 0.5;
-            }
-            orthogonalize(&mut w_vec, &found);
-            normalize(&mut w_vec);
-            v = w_vec;
-        }
-
-        found.push(v);
-    }
-
-    // Skip eigenvector 0 (trivial constant); use indices 1..=nc
-    let mut flat = vec![0.0f64; n * nc];
-    for (dim, eigvec) in found[1..].iter().enumerate() {
-        let max_abs = eigvec
-            .iter()
-            .map(|x| x.abs())
-            .fold(0.0_f64, f64::max)
-            .max(1e-10);
-        let scale = 10.0 / max_abs;
-        for i in 0..n {
-            flat[i * nc + dim] = eigvec[i] * scale;
-        }
-    }
-
-    flat
-}
-
-fn orthogonalize(v: &mut [f64], basis: &[Vec<f64>]) {
-    for b in basis {
-        let dot: f64 = v.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-        for (x, y) in v.iter_mut().zip(b.iter()) {
-            *x -= dot * y;
-        }
-    }
-}
-
-fn normalize(v: &mut [f64]) {
-    let norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if norm > 1e-12 {
-        for x in v.iter_mut() {
-            *x /= norm;
-        }
-    }
-}
-
-/// Returns true if the graph on `n` nodes is connected (BFS).
-pub fn is_connected(edges: &[(usize, usize, f64)], n: usize) -> bool {
-    if n == 0 {
-        return true;
-    }
-    let mut adj = vec![vec![]; n];
-    for &(i, j, _) in edges {
-        adj[i].push(j);
-        adj[j].push(i);
-    }
-    let mut visited = vec![false; n];
-    let mut queue = std::collections::VecDeque::new();
-    visited[0] = true;
-    queue.push_back(0usize);
-    let mut count = 1;
-    while let Some(node) = queue.pop_front() {
-        for &nb in &adj[node] {
-            if !visited[nb] {
-                visited[nb] = true;
-                count += 1;
-                queue.push_back(nb);
-            }
-        }
-    }
-    count == n
-}
-
 /// Runs the UMAP SGD optimisation on the flat embedding buffer.
 ///
 /// For each epoch, iterates over all edges and samples those whose scheduling
@@ -180,10 +48,22 @@ pub fn optimize(
     if edges.is_empty() {
         return;
     }
+    // umap-learn's legacy SGD walks the symmetric graph in COO order: both directions
+    // of every edge, by head then tail. Each sample moves both ends and repels the head.
+    let mut edges: Vec<(usize, usize, f64)> = edges
+        .iter()
+        .flat_map(|&(i, j, w)| [(i, j, w), (j, i, w)])
+        .collect();
+    edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
 
     let max_w = edges.iter().map(|(_, _, w)| *w).fold(0.0_f64, f64::max);
     let eps_per: Vec<f64> = edges.iter().map(|(_, _, w)| max_w / w).collect();
     let mut next_sample_at: Vec<f64> = eps_per.clone();
+    // umap-learn's negative-sample schedule: an edge sampled at epoch e draws
+    // floor((e - next_negative) / eps_negative) negatives, eps_negative = eps / rate.
+    let rate = negative_sample_rate as f64;
+    let eps_neg: Vec<f64> = eps_per.iter().map(|e| e / rate).collect();
+    let mut next_negative_at: Vec<f64> = eps_neg.clone();
 
     for epoch in 0..n_epochs {
         // umap-learn's 0.5.x schedule: the first two epochs use the initial rate, then linear decay.
@@ -203,9 +83,20 @@ pub fn optimize(
             let (i, j, _) = edges[k];
             attractive_step(embedding, i, j, nc, a, b, lr);
 
-            for _ in 0..negative_sample_rate {
-                let neg_j = sample_negative(rng, n, i);
-                repulsive_step(embedding, i, neg_j, nc, a, b, lr);
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a small non-negative count, truncated as umap-learn's int()"
+            )]
+            let n_neg = ((epoch_f - next_negative_at[k]) / eps_neg[k]).max(0.0) as usize;
+            next_negative_at[k] += n_neg as f64 * eps_neg[k];
+            for _ in 0..n_neg {
+                // Drawn from all n points; drawing the head itself is a no-op, as in
+                // umap-learn.
+                let neg_j = rng.next_usize(n);
+                if neg_j != i {
+                    repulsive_step(embedding, i, neg_j, nc, a, b, lr);
+                }
             }
         }
     }
@@ -392,57 +283,4 @@ fn sq_dist_cross(a: &[f64], b: &[f64], i: usize, j: usize, nc: usize) -> f64 {
             diff * diff
         })
         .sum()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Rayleigh quotient of `x` on `D^-1/2 W D^-1/2`.
-    fn rayleigh(edges: &[(usize, usize, f64)], n: usize, x: &[f64]) -> f64 {
-        let mut deg = vec![0.0; n];
-        for &(i, j, w) in edges {
-            deg[i] += w;
-            deg[j] += w;
-        }
-        let num: f64 = edges
-            .iter()
-            .map(|&(i, j, w)| 2.0 * w * x[i] * x[j] / (deg[i] * deg[j]).sqrt())
-            .sum();
-        num / x.iter().map(|v| v * v).sum::<f64>()
-    }
-
-    fn check_leading(edges: &[(usize, usize, f64)], n: usize, nc: usize) {
-        let flat = spectral_init(edges, n, nc, &mut Rng::new(7));
-        for dim in 0..nc {
-            let col: Vec<f64> = (0..n).map(|i| flat[i * nc + dim]).collect();
-            let r = rayleigh(edges, n, &col);
-            assert!(r > 0.0, "dim {dim} has Rayleigh quotient {r}");
-        }
-    }
-
-    #[test]
-    fn spectral_init_picks_positive_eigenvalues_on_ring() {
-        let n = 8;
-        let edges: Vec<_> = (0..n).map(|i| (i, (i + 1) % n, 1.0)).collect();
-        check_leading(&edges, n, 2);
-    }
-
-    #[test]
-    fn spectral_init_picks_positive_eigenvalues_on_grid() {
-        let side = 4;
-        let mut edges = Vec::new();
-        for r in 0..side {
-            for c in 0..side {
-                let i = r * side + c;
-                if c + 1 < side {
-                    edges.push((i, i + 1, 1.0));
-                }
-                if r + 1 < side {
-                    edges.push((i, i + side, 1.0));
-                }
-            }
-        }
-        check_leading(&edges, side * side, 2);
-    }
 }
