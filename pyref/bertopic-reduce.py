@@ -119,6 +119,12 @@ def main():
     own = umap.transform(docs32)
     d = ((own[:, None, :] - fit_emb[None, :, :]) ** 2).sum(-1)
     own_nearest = float(np.mean(np.argmin(d, axis=1) == np.arange(len(docs32))))
+    # The same without umap-learn's shortcut for an input equal to its training data: all
+    # but the last document, so the algorithm itself places each point.
+    subset = docs32[:-1]
+    sub = umap.transform(subset)
+    d_sub = ((sub[:, None, :] - fit_emb[None, :, :]) ** 2).sum(-1)
+    subset_self_nearest = float(np.mean(np.argmin(d_sub, axis=1) == np.arange(len(subset))))
     refit_gap = float(np.max(np.abs(fit_emb - reduced_pipeline)))
     print(f"umap-learn refit vs pipeline.json reduced: max abs diff {refit_gap:.3g}")
 
@@ -134,6 +140,8 @@ def main():
                 "fit_refit_max_abs_diff_vs_pipeline": refit_gap,
                 "transform": dense(transformed),
                 "training_own_nearest_fraction": own_nearest,
+                "training_subset_self_nearest_fraction": subset_self_nearest,
+                "training_subset_transform": dense(sub),
             }
         )
     )

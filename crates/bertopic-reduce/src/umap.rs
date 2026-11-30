@@ -4,6 +4,7 @@
 //! Its `transform` initialises each new point at its training neighbours' weighted
 //! centroid and then optimises only the new points, as umap-learn does.
 
+use crate::transform::{self, Model};
 use bertopic_core::{Error, Matrix, Reducer, Result};
 use rune_umap::{FittedUmap, Metric, Umap as RuneUmap, UmapError};
 
@@ -18,6 +19,8 @@ pub struct Umap {
     n_components: usize,
     min_dist: f64,
     seed: u64,
+    /// The training points, kept for `transform` (umap-learn's transform needs them).
+    train: Option<Matrix>,
     fitted: Option<FittedUmap>,
 }
 
@@ -29,6 +32,7 @@ impl Umap {
             n_components: 5,
             min_dist: 0.0,
             seed,
+            train: None,
             fitted: None,
         }
     }
@@ -93,13 +97,25 @@ impl Reducer for Umap {
     fn fit_transform(&mut self, x: &Matrix) -> Result<Matrix> {
         let fitted = self.configured().try_fit(&to_rows(x)).map_err(umap_error)?;
         let out = to_matrix(&fitted.embedding, self.n_components)?;
+        self.train = Some(x.clone());
         self.fitted = Some(fitted);
         Ok(out)
     }
 
     fn transform(&self, x: &Matrix) -> Result<Matrix> {
         let fitted = self.fitted.as_ref().ok_or(Error::NotFitted("Umap"))?;
-        let rows = fitted.try_transform(&to_rows(x)).map_err(umap_error)?;
-        to_matrix(&rows, self.n_components)
+        let train = self.train.as_ref().ok_or(Error::NotFitted("Umap"))?;
+        let (a, b) = fitted.ab();
+        let model = Model {
+            train,
+            embedding: &fitted.embedding,
+            a,
+            b,
+            n_neighbors: self.n_neighbors,
+            learning_rate: 1.0,
+            negative_sample_rate: 5,
+            seed: self.seed,
+        };
+        transform::transform(&model, x)
     }
 }

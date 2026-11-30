@@ -22,8 +22,9 @@ const SEED: u64 = 42;
 // Floors, set a little below the measured values (see the crate docs).
 const MIN_NEIGHBOUR_OVERLAP: f64 = 0.80;
 const MIN_TRUSTWORTHINESS: f64 = 0.89;
-const MIN_TRANSFORM_OVERLAP: f64 = 0.37;
-const MIN_TRAINING_SELF_NEAREST: f64 = 0.45;
+const MIN_TRANSFORM_OVERLAP: f64 = 0.42;
+const MIN_TRAINING_SELF_NEAREST: f64 = 0.95;
+const MIN_TRAINING_SUBSET_SELF_NEAREST: f64 = 0.58;
 
 fn docs() -> Matrix {
     load_matrix_fixture("shared/embeddings.json", "embeddings").unwrap()
@@ -264,6 +265,31 @@ fn transform_of_training_documents_lands_on_their_fitted_positions() {
     assert!(
         ours >= MIN_TRAINING_SELF_NEAREST,
         "self-nearest fraction {ours}"
+    );
+}
+
+#[test]
+fn transform_of_a_training_subset_places_points_near_their_fit() {
+    // All but the last document: umap-learn's shortcut for an input equal to the training
+    // data does not apply, so this measures the placement itself.
+    let x = docs();
+    let subset = x.select_rows(&(0..x.rows() - 1).collect::<Vec<_>>());
+    let mut u = Umap::new(SEED);
+    let fitted = u.fit_transform(&x).unwrap();
+    let t = u.transform(&subset).unwrap();
+    let hits = (0..subset.rows())
+        .filter(|&i| order_by_distance(t.row(i), &fitted, sq_euclidean, None)[0] == i)
+        .count();
+    let ours = hits as f64 / subset.rows() as f64;
+    let theirs = umap_transform_fixture()["training_subset_self_nearest_fraction"]
+        .as_f64()
+        .unwrap();
+    println!(
+        "transform of 239 training documents (no shortcut): nearest fitted point is their own: rust {ours:.4}; umap-learn {theirs:.4}"
+    );
+    assert!(
+        ours >= MIN_TRAINING_SUBSET_SELF_NEAREST,
+        "subset self-nearest fraction {ours}"
     );
 }
 
