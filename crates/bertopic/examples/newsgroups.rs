@@ -9,6 +9,12 @@
 //! With `tree`, it also builds BERTopic's topic hierarchy (`hierarchical_topics` on the
 //! c-TF-IDF, Ward linkage) and writes its merges and text tree into the run.
 //!
+//! Mode `emb:NAME` fits on any embeddings file `DERIVED/NAME.json` (for example
+//! `emb:hub/hub_mean`, the model-exper hub's canonical representation) and writes
+//! `runs/rust_NAME_seedN.json` (with `/` as `-`). With `agree=A,B,...`, each listed
+//! embeddings file is also sent through `transform`, and the run records how often a
+//! document lands in the topic it got from the fit.
+//!
 //! `DERIVED` is the benchmark's `derived/` folder. `rust` (the default) runs the whole
 //! Rust pipeline: UMAP (15 neighbours, 5 components, min_dist 0, cosine, the seed),
 //! HDBSCAN (min_cluster_size 10), CountVectorizer with English stop words, and
@@ -40,7 +46,13 @@ fn main() -> Result<()> {
     let derived = PathBuf::from(args.first().map_or("/Users/carter/Code/ai/corpora/20newsgroups/derived", String::as_str));
     let seed: u64 = args.get(1).map_or(Ok(0), |s| s.parse()).map_err(|e| bertopic_core::Error::Param(format!("seed: {e}")))?;
     let mode = args.get(2).map_or("rust", String::as_str);
-    let tree = args.get(3).is_some_and(|a| a == "tree");
+    let tree = args.iter().skip(3).any(|a| a == "tree");
+    let agree: Vec<String> = args
+        .iter()
+        .skip(3)
+        .filter_map(|a| a.strip_prefix("agree="))
+        .flat_map(|l| l.split(',').map(String::from).collect::<Vec<_>>())
+        .collect();
 
     let docs_json = read_json(&derived.join("docs.json"))?;
     let docs: Vec<String> = serde_json::from_value(docs_json["docs"].clone())?;
@@ -56,7 +68,14 @@ fn main() -> Result<()> {
             Box::new(bertopic_reduce::Identity),
             format!("rust_pyumap_seed{seed}.json"),
         ),
-        other => return Err(bertopic_core::Error::Param(format!("unknown mode {other:?}"))),
+        other => match other.strip_prefix("emb:") {
+            Some(name) => (
+                read_matrix(&derived.join(format!("{name}.json")))?,
+                Box::new(bertopic_reduce::Umap::new(seed).n_neighbors(15).n_components(5).min_dist(0.0)),
+                format!("rust_{}_seed{seed}.json", name.replace('/', "-")),
+            ),
+            None => return Err(bertopic_core::Error::Param(format!("unknown mode {other:?}"))),
+        },
     };
 
     let mut vectorizer = CountVectorizer::default();
@@ -85,7 +104,11 @@ fn main() -> Result<()> {
     let runs = derived.join("runs");
     std::fs::create_dir_all(&runs)?;
     let mut record = serde_json::json!({
-        "impl": if mode == "rust" { "rust" } else { "rust on python umap" },
+        "impl": match mode {
+            "rust" => "rust".to_string(),
+            "python-umap" => "rust on python umap".to_string(),
+            other => format!("rust on {}", other.trim_start_matches("emb:")),
+        },
         "seed": seed,
         "fit_seconds": seconds,
         "topics": topics,
@@ -111,6 +134,19 @@ fn main() -> Result<()> {
         record["hierarchy_seconds"] = serde_json::json!(t0.elapsed().as_secs_f64());
         record["topic_tree"] = serde_json::json!(BERTopic::get_topic_tree(&hier, None, false));
         println!("hierarchy: {} merges in {:.1?}", rows.len(), t0.elapsed());
+    }
+    if !agree.is_empty() {
+        let mut out = serde_json::Map::new();
+        for name in &agree {
+            let m = read_matrix(&derived.join(format!("{name}.json")))?;
+            let (assigned, _) = model.transform(&refs, Some(&m))?;
+            let fitted: Vec<usize> = (0..topics.len()).filter(|&i| topics[i] != -1).collect();
+            let same = fitted.iter().filter(|&&i| assigned[i] == topics[i]).count();
+            let share = same as f64 / fitted.len().max(1) as f64;
+            println!("{name}: {:.1}% of the fitted documents land in their own topic", 100.0 * share);
+            out.insert(name.clone(), serde_json::json!({ "same_topic": share, "assigned": assigned }));
+        }
+        record["agreement"] = serde_json::Value::Object(out);
     }
     std::fs::write(runs.join(&out_name), serde_json::to_string(&record)?)?;
     println!("{mode} seed {seed}: {n_topics} topics, {outliers} outliers, {seconds:.1}s -> {out_name}");
