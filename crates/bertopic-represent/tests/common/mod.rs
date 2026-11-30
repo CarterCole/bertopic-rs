@@ -90,6 +90,7 @@ impl Corpus {
             topic_ids: &self.topic_ids,
             c_tf_idf: &self.c_tf_idf,
             vocabulary: &self.vocab,
+            doc_weights: None,
             embedder: Some(&self.lookup),
             doc_embeddings: precomputed.then_some(&self.doc_embeddings),
         };

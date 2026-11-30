@@ -4,6 +4,7 @@ description = "Shared types and stage traits for bertopic-rs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true

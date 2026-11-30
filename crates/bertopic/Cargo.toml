@@ -4,6 +4,7 @@ description = "Topic modelling with embeddings and class-based TF-IDF, after BER
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # The end-to-end test against the real stage crates. Enable after those crates are

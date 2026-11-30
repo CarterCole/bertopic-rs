@@ -175,6 +175,7 @@ impl BERTopic {
                 topic_ids: &[0],
                 c_tf_idf: weighted,
                 vocabulary,
+                doc_weights: None,
                 embedder: self.stages.embedder.as_deref(),
                 doc_embeddings: None,
             };

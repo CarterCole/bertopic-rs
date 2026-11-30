@@ -14,6 +14,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub mod rng;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("shape mismatch: {0}")]
@@ -276,6 +278,11 @@ pub struct TopicContext<'a> {
     /// Weighted terms per topic (topics x vocabulary).
     pub c_tf_idf: &'a Csr,
     pub vocabulary: &'a [String],
+    /// Each document's weighted terms (documents x vocabulary), from the same
+    /// vectorizer and weighting as `c_tf_idf`, as BERTopic's
+    /// `ctfidf_model.transform(vectorizer_model.transform(docs))`. A representation
+    /// that needs them may rebuild them when this is `None`.
+    pub doc_weights: Option<&'a Csr>,
     pub embedder: Option<&'a dyn Embedder>,
     pub doc_embeddings: Option<&'a Matrix>,
 }
@@ -318,7 +325,7 @@ pub fn matrix_from_fixture(value: &serde_json::Value, dir: &std::path::Path) -> 
             if bytes.len() % 4 != 0 {
                 return Err(Error::Shape(format!("{f}: {} bytes is not a whole number of f32", bytes.len())));
             }
-            bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+            bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
         }
         (None, None) => return Err(Error::Other("matrix fixture has neither data nor f32_file".into())),
     };

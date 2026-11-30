@@ -54,7 +54,10 @@ pub fn representative_docs(ctx: &TopicContext<'_>, nr_samples: usize, nr_repr_do
         sampled.push(unique);
     }
 
-    let weights = DocumentWeights::rebuild(ctx)?;
+    let weights = match ctx.doc_weights {
+        Some(given) => DocumentWeights::given(ctx, given)?,
+        None => DocumentWeights::rebuild(ctx)?,
+    };
     let mut documents = Vec::with_capacity(sampled.len());
     for (row, unique) in sampled.iter().enumerate() {
         let mut ranked: Vec<(f64, usize)> = unique.iter().map(|&doc| (weights.similarity(doc, ctx.c_tf_idf, row), doc)).collect();
@@ -111,16 +114,35 @@ fn topic_members(ctx: &TopicContext<'_>) -> Result<Vec<Vec<usize>>> {
     Ok(members)
 }
 
-/// Each document's word counts over the vocabulary, and the idf of the default
-/// c-TF-IDF weighting that BERTopic fitted on the same counts.
+/// Each document's weights over the vocabulary: as (vocabulary index, weight) pairs in
+/// ascending index order, either given by the pipeline (`TopicContext::doc_weights`) or
+/// rebuilt as count times the idf of the default c-TF-IDF weighting. Cosine
+/// similarity ignores each document's scale, so the two rank documents alike.
 struct DocumentWeights {
-    /// Per document, its (vocabulary index, count) pairs in ascending index order.
-    counts: Vec<Vec<(usize, f64)>>,
-    /// The idf of each vocabulary word.
-    idf: Vec<f64>,
+    weights: Vec<Vec<(usize, f64)>>,
 }
 
 impl DocumentWeights {
+    /// The pipeline's own per-document weights.
+    fn given(ctx: &TopicContext<'_>, given: &Csr) -> Result<DocumentWeights> {
+        if given.rows() != ctx.docs.len() || given.cols() != ctx.vocabulary.len() {
+            return Err(Error::Shape(format!(
+                "doc_weights is {}x{} for {} documents and {} words",
+                given.rows(),
+                given.cols(),
+                ctx.docs.len(),
+                ctx.vocabulary.len()
+            )));
+        }
+        let weights = (0..given.rows())
+            .map(|i| {
+                let (idx, val) = given.row(i);
+                idx.iter().copied().zip(val.iter().copied()).collect()
+            })
+            .collect();
+        Ok(DocumentWeights { weights })
+    }
+
     /// Count every document's words, recover the idf from the per-topic counts, and check
     /// that the result reproduces `ctx.c_tf_idf` (weights are `count / row total * idf`).
     fn rebuild(ctx: &TopicContext<'_>) -> Result<DocumentWeights> {
@@ -139,15 +161,15 @@ impl DocumentWeights {
         }
         let idf = class_idf(&topic_counts, ctx.vocabulary.len());
         check_against_c_tf_idf(&topic_counts, &idf, ctx.c_tf_idf)?;
-        Ok(DocumentWeights { counts, idf })
+        let weights = counts.into_iter().map(|row| row.into_iter().map(|(w, c)| (w, c * idf[w])).collect()).collect();
+        Ok(DocumentWeights { weights })
     }
 
     /// Cosine similarity between a document's weights and a topic's c-TF-IDF row.
     fn similarity(&self, doc: usize, c_tf_idf: &Csr, row: usize) -> f64 {
-        let (doc_norm_sq, dot) = self.counts[doc].iter().fold((0f64, 0f64), |(norm, dot), &(word, count)| {
-            let weight = count * self.idf[word];
-            (norm + weight * weight, dot + weight * c_tf_idf.get(row, word))
-        });
+        let (doc_norm_sq, dot) = self.weights[doc]
+            .iter()
+            .fold((0f64, 0f64), |(norm, dot), &(word, weight)| (norm + weight * weight, dot + weight * c_tf_idf.get(row, word)));
         let (_, values) = c_tf_idf.row(row);
         let topic_norm_sq: f64 = values.iter().map(|v| v * v).sum();
         if doc_norm_sq == 0.0 || topic_norm_sq == 0.0 {
@@ -215,6 +237,46 @@ mod tests {
     use bertopic_core::{Csr, Topic, load_fixture};
 
     use super::{count_terms, tokens};
+
+    #[test]
+    fn given_doc_weights_rank_like_the_rebuilt_ones() {
+        let p: serde_json::Value = load_fixture("shared/pipeline.json").unwrap();
+        let docs: Vec<String> = serde_json::from_value(p["docs"].clone()).unwrap();
+        let refs: Vec<&str> = docs.iter().map(String::as_str).collect();
+        let doc_topics: Vec<Topic> = serde_json::from_value(p["topics"].clone()).unwrap();
+        let topic_ids: Vec<Topic> = serde_json::from_value(p["topic_ids"].clone()).unwrap();
+        let c: Csr = serde_json::from_value(p["c_tf_idf"].clone()).unwrap();
+        let vocab: Vec<String> = serde_json::from_value(p["vocabulary"].clone()).unwrap();
+        let mut ctx = bertopic_core::TopicContext {
+            docs: &refs,
+            doc_topics: &doc_topics,
+            topic_ids: &topic_ids,
+            c_tf_idf: &c,
+            vocabulary: &vocab,
+            doc_weights: None,
+            embedder: None,
+            doc_embeddings: None,
+        };
+        let rebuilt = super::representative_docs(&ctx, 500, 5).unwrap();
+        // Scale each document's weights differently: cosine similarity must not care,
+        // as with ClassTfidf's normalised rows.
+        let w = super::DocumentWeights::rebuild(&ctx).unwrap();
+        let dense: Vec<Vec<f64>> = w
+            .weights
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut d = vec![0.0; vocab.len()];
+                row.iter().for_each(|&(j, v)| d[j] = v * (1.0 + i as f64));
+                d
+            })
+            .collect();
+        let given = Csr::from_dense(&dense, vocab.len()).unwrap();
+        ctx.doc_weights = Some(&given);
+        let from_given = super::representative_docs(&ctx, 500, 5).unwrap();
+        assert_eq!(rebuilt.documents, from_given.documents);
+        assert_eq!(rebuilt.sampled, from_given.sampled);
+    }
 
     #[test]
     fn tokens_are_lowercase_word_runs_of_two_or_more() {

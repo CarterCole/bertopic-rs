@@ -209,6 +209,7 @@ fn keybert_needs_an_embedder() {
         topic_ids: &corpus.topic_ids,
         c_tf_idf: &corpus.c_tf_idf,
         vocabulary: &corpus.vocab,
+        doc_weights: None,
         embedder: None,
         doc_embeddings: None,
     };
@@ -232,6 +233,7 @@ fn representative_docs_refuse_a_weighting_they_cannot_rebuild() {
         topic_ids: &corpus.topic_ids,
         c_tf_idf: &changed,
         vocabulary: &corpus.vocab,
+        doc_weights: None,
         embedder: Some(&corpus.lookup),
         doc_embeddings: None,
     };

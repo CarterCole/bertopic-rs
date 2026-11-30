@@ -37,6 +37,7 @@
 //!     three (topics 2, 3, 4 and 5 are unchanged);
 //!   - the top-30 base differs for topics 0, 2, 3, 4 and 5, so MMR's input differs there.
 //!     Each difference swaps words of exactly equal c-TF-IDF score.
+//!
 //!   Pass BERTopic's candidates to [`KeyBertInspired::extract_with_candidates`] to reproduce
 //!   KeyBERT exactly. MMR on the differing bases needs embeddings of their joined words,
 //!   which the fixtures do not hold, so those topics are not checked end to end.

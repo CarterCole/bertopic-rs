@@ -614,12 +614,20 @@ impl BERTopic {
         let top_n = self.params.top_n_words;
         let base: TopicWords = ids.iter().copied().zip(top_words(&c, &words, top_n.max(30))).collect();
         let rep = &self.stages.representation;
+        // Each document's weights, as BERTopic's `_extract_representative_docs` computes
+        // them: the fitted vectorizer and weighting applied to the documents themselves.
+        let doc_weights = if fine_tune && !(rep.main.is_empty() && rep.aspects.is_empty()) {
+            Some(self.stages.weighting.transform(&self.stages.vectorizer.transform(docs)?)?)
+        } else {
+            None
+        };
         let ctx = TopicContext {
             docs,
             doc_topics: topics,
             topic_ids: &ids,
             c_tf_idf: &c,
             vocabulary: &words,
+            doc_weights: doc_weights.as_ref(),
             embedder: self.stages.embedder.as_deref(),
             doc_embeddings,
         };

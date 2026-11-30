@@ -4,6 +4,7 @@ description = "Count vectorizer and class-based TF-IDF for bertopic-rs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 bertopic-core.workspace = true
