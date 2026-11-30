@@ -2,11 +2,19 @@
 //! `fixtures/bertopic-eval/eval.json`, written by `pyref/bertopic-eval.py` from the
 //! BERTopic run in `fixtures/shared/pipeline.json`.
 
-use bertopic_core::{Topic, load_fixture};
+use bertopic_core::Topic;
 use bertopic_eval::{
     CoherenceModel, Measure, adjusted_rand_index, normalized_mutual_info, tokenize, topic_diversity,
 };
 use serde_json::Value;
+
+/// A JSON fixture under the workspace's fixtures/ folder. (The old core crate's
+/// `load_fixture` left bertopic-rs's public API when the crates were merged.)
+fn load_fixture(rel: &str) -> serde_json::Result<Value> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(rel);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text)
+}
 
 /// The largest difference allowed between a Rust value and gensim's or scikit-learn's.
 const TOL: f64 = 1e-6;

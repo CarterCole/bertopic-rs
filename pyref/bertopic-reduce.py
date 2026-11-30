@@ -13,7 +13,7 @@ Loads only fixtures/shared/ (no neural model). Writes, under fixtures/bertopic-r
                         umap-learn, refit and PCA embeddings, to check the Rust score
 
 HDBSCAN check on a Rust output (not committed; the output is written by the ignored
-test `write_umap_output_for_hdbscan_check` in crates/bertopic-reduce/tests/parity.rs):
+test `write_umap_output_for_hdbscan_check` in crates/bertopic-rs/tests/reduce_parity.rs):
 
   .venv/bin/python pyref/bertopic-reduce.py --hdbscan-check PATH_TO_RUST_OUTPUT.json
 

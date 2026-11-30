@@ -9,12 +9,10 @@ license = "Apache-2.0"
 rust-version = "1.88"
 
 [workspace.dependencies]
-bertopic-core = { path = "crates/bertopic-core" }
-bertopic-ctfidf = { path = "crates/bertopic-ctfidf" }
-bertopic-embed = { path = "crates/bertopic-embed" }
-bertopic-reduce = { path = "crates/bertopic-reduce" }
-bertopic-cluster = { path = "crates/bertopic-cluster" }
-bertopic-represent = { path = "crates/bertopic-represent" }
+# crates/bertopic-eval still names the old core crate for its Error, Result and Topic,
+# which bertopic-rs now exports at its root. topic-coherence, which replaces it, drops
+# the dependency; remove this alias then.
+bertopic-core = { path = "crates/bertopic-rs", package = "bertopic-rs", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

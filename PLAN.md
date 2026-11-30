@@ -3,11 +3,39 @@
 All eight units were merged into `main` on 2026-11-29; README.md has the status and
 the known gaps.
 
+## Layout since 2026-11-30: three crates
+
+For publishing, the BERTopic crates were folded into one, as Python BERTopic, rust-bert
+and fastembed package themselves: one crate with a module per stage and optional
+features. Public names are unchanged; only their paths moved.
+
+| was | now, in `crates/bertopic-rs` (package `bertopic-rs`, library `bertopic`) |
+|---|---|
+| `bertopic-core` | the crate root: `Matrix`, `Csr`, `Topic`, `OUTLIER`, `Prediction`, `Error`, `Result`, the stage traits, `TopicContext`, `TopicWords`; `bertopic::rng` |
+| `bertopic` | the crate root: `BERTopic`, `Stages`, `Params` and the rest of the API |
+| `bertopic-embed` | `bertopic::backend` (`SentenceTransformer` behind the `candle` feature, `metal` under it) |
+| `bertopic-reduce` | `bertopic::dimensionality` (`Umap` behind the default `umap` feature; the vendored rune-umap is the private module `dimensionality::rune_umap`) |
+| `bertopic-cluster` | `bertopic::cluster` (`Hdbscan` and its condensed tree behind the default `hdbscan` feature) |
+| `bertopic-ctfidf` | `bertopic::vectorizers` |
+| `bertopic-represent` | `bertopic::representation` (its `rng` re-export is `bertopic::rng`) |
+
+The fixture readers (`fixtures_dir`, `load_fixture`, `load_matrix_fixture`,
+`matrix_from_fixture`) left the public API: they are `src/test_support.rs`, compiled
+for the unit tests and included by path in `tests/common/mod.rs` and the benchmark
+example. The stage crates' tests are `crates/bertopic-rs/tests/<stage>_parity.rs`; the
+vendored UMAP's spectral test is the unit test `dimensionality::spectral_parity`.
+
+`crates/bertopic-eval` becomes `topic-coherence` and `crates/hlda` stays `hlda`; both
+are published on their own. The rules and units below describe the original parallel
+port, crate by crate.
+
+## The original plan
+
 Eight units, one per crate, built at the same time in separate git worktrees and
 merged by the coordinator (the session that started them). `bertopic-core` is
 already written; every unit builds against its traits.
 
-## Rules for every unit
+### Rules for every unit
 
 - **Stay in your crate.** Edit only `crates/<your crate>/`, `fixtures/<your crate>/`
   and `pyref/<your crate>.py`. Put new dependencies in your crate's own Cargo.toml,
@@ -33,13 +61,14 @@ already written; every unit builds against its traits.
   process is using tens of GB (`top -l 1 -o mem -n 5`). Everyone else works from
   the fixtures.
 - **Keep it small.** Fixtures over about 1 MB go in as little-endian f32 files with a
-  JSON header (`bertopic_core::matrix_from_fixture` reads both forms). No outputs or
+  JSON header (`matrix_from_fixture`, now in `crates/bertopic-rs/src/test_support.rs`,
+  reads both forms). No outputs or
   scratch files in git.
 - **Done** means `cargo test -p <your crate>` passes, including the parity tests,
   `cargo clippy -p <your crate>` is clean, public items have doc comments, and the
   work is committed on your branch. Don't push and don't merge.
 
-## Shared fixtures (`fixtures/shared/`, from `pyref/make_shared.py`)
+### Shared fixtures (`fixtures/shared/`, from `pyref/make_shared.py`)
 
 - `meanings.json`: the corpus (topic names, each item's topic, en/para/zh text).
 - `embeddings.json` + `.f32`: all-MiniLM-L6-v2 embeddings of the 240 en and para
@@ -59,7 +88,7 @@ already written; every unit builds against its traits.
   `topic_words` per aspect, `representative_docs`, `topic_info`, and
   `approximate_distribution`.
 
-## Units
+### Units
 
 1. **bertopic-ctfidf**: `CountVectorizer` (scikit-learn's, as BERTopic uses it:
    `lowercase`, `token_pattern=r"(?u)\b\w\w+\b"`, `ngram_range`, `stop_words="english"`

@@ -56,87 +56,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "bertopic"
-version = "0.1.0"
-dependencies = [
- "bertopic-cluster",
- "bertopic-core",
- "bertopic-ctfidf",
- "bertopic-embed",
- "bertopic-reduce",
- "bertopic-represent",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bertopic-cluster"
-version = "0.1.0"
-dependencies = [
- "bertopic-core",
- "hdbscan-rs",
- "ndarray",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bertopic-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "bertopic-ctfidf"
-version = "0.1.0"
-dependencies = [
- "bertopic-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bertopic-embed"
-version = "0.1.0"
-dependencies = [
- "bertopic-core",
- "candle-core",
- "candle-nn",
- "hf-hub",
- "serde",
- "serde_json",
- "tokenizers",
-]
-
-[[package]]
 name = "bertopic-eval"
 version = "0.1.0"
 dependencies = [
- "bertopic-core",
+ "bertopic-rs",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "bertopic-reduce"
+name = "bertopic-rs"
 version = "0.1.0"
 dependencies = [
- "bertopic-core",
- "rune-umap",
+ "candle-core",
+ "candle-nn",
+ "hdbscan-rs",
+ "hf-hub",
+ "ndarray",
+ "rayon",
+ "rune-ml-core",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "bertopic-represent"
-version = "0.1.0"
-dependencies = [
- "bertopic-core",
- "serde",
- "serde_json",
+ "thiserror 2.0.21",
+ "tokenizers",
 ]
 
 [[package]]
@@ -1643,15 +1585,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "79fe0deacdae09b3f327ee4fe0ecc0b41468863c715ab58165afab623352ea05"
 dependencies = [
  "rayon",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rune-umap"
-version = "0.2.2"
-dependencies = [
- "rayon",
- "rune-ml-core",
  "thiserror 2.0.21",
 ]
 
