@@ -78,6 +78,48 @@ cargo run --release -p bertopic --example newsgroups -- /path/to/20newsgroups/de
 .venv/bin/python -I pyref/bench_score.py /path/to/20newsgroups/derived
 ```
 
+### Topic trees on 20 Newsgroups
+
+The newsgroups are a hierarchy themselves: 20 groups in 6 families (computers, recreation,
+science, politics, religion, for sale). `pyref/bench_tree.py` scores three kinds of tree
+against both levels: BERTopic's `hierarchical_topics` (Ward linkage over the topics'
+c-TF-IDF), from Python and from Rust, on the benchmark fits; and hLDA (`crates/hlda`,
+depth 3, 500 sweeps) on a stratified sample of 2,867 posts (about 150 per group; hLDA
+costs far more per document). Dendrogram purity is, over pairs of posts with the same
+label, the share of the posts under their lowest common ancestor that carry that label;
+chance is the same tree with posts shuffled among its leaves.
+
+| tree | purity, 20 groups (chance) | purity, 6 families (chance) | NMI families, 6-way cut | NMI groups, 20-way cut |
+|---|---|---|---|---|
+| BERTopic, Python, seed 0 | 0.410 (0.058) | 0.518 (0.208) | 0.385 | 0.557 |
+| BERTopic, Rust, seeds 0–2 | 0.398–0.409 (0.057) | 0.520–0.587 (0.21) | 0.383–0.466 | 0.555–0.562 |
+| hLDA, tomotopy's eta 0.01 (131 branches, 687 leaves) | 0.111 (0.051) | 0.270 (0.204) | 0.300 | 0.468 |
+| hLDA, eta 0.5 (3 branches, 21 leaves) | 0.157 (0.051) | 0.330 (0.204) | 0.102 | 0.368 |
+
+BERTopic rows cover the posts that got a topic (about 63%); scored on hLDA's sample only,
+they are the same within 0.03. Findings:
+- The Rust tree is as good as Python's, within the spread between seeds. Building it
+  takes about 5.5 s against Python's 0.8 s, probably the exact optimal leaf ordering.
+- BERTopic's tree is far better than hLDA's: about 7 times chance on the groups against
+  2 to 3 times. hLDA with tomotopy's defaults splits the sample into 131 branches; with a
+  larger eta it collapses into one branch of generic words. Its default branches are
+  topical (sports, drives, religion, for sale, encryption, the Middle East) but small.
+- Neither recovers the six families cleanly at the top. BERTopic's lower merges are clean
+  (religion 84–98% pure, disk hardware 83%, medicine 71–75%), but its top merges follow
+  shared vocabulary: argumentative threads about sports, the Middle East and religion
+  share a branch, as do cars, space and for-sale posts. A uuencoded-binary topic
+  (`maxaxaxax...`), a known 20 Newsgroups artefact, sits among the latter.
+
+Reproduce, after the benchmark steps (with `tree` on the fits):
+
+```bash
+.venv/bin/python -I pyref/bench_newsgroups.py fit 0 /path/to/20newsgroups tree
+cargo run --release -p bertopic --example newsgroups -- /path/to/20newsgroups/derived 0 rust tree
+.venv/bin/python -I pyref/bench_newsgroups.py hlda-tokens /path/to/20newsgroups
+cargo run --release -p hlda --example hlda_newsgroups -- /path/to/20newsgroups/derived 500 0
+.venv/bin/python -I pyref/bench_tree.py /path/to/20newsgroups/derived
+```
+
 Known gaps:
 - **UMAP random streams.** The UMAP layout matches umap-learn's algorithm, but its
   random draws come from its own generator, so a seed gives a different (equally good)

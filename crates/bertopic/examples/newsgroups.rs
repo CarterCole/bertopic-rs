@@ -3,8 +3,11 @@
 //! Python fits it makes (`pyref/bench_score.py` scores both).
 //!
 //! ```text
-//! cargo run --release -p bertopic --example newsgroups -- DERIVED SEED [rust|python-umap]
+//! cargo run --release -p bertopic --example newsgroups -- DERIVED SEED [rust|python-umap] [tree]
 //! ```
+//!
+//! With `tree`, it also builds BERTopic's topic hierarchy (`hierarchical_topics` on the
+//! c-TF-IDF, Ward linkage) and writes its merges and text tree into the run.
 //!
 //! `DERIVED` is the benchmark's `derived/` folder. `rust` (the default) runs the whole
 //! Rust pipeline: UMAP (15 neighbours, 5 components, min_dist 0, cosine, the seed),
@@ -37,6 +40,7 @@ fn main() -> Result<()> {
     let derived = PathBuf::from(args.first().map_or("/Users/carter/Code/ai/corpora/20newsgroups/derived", String::as_str));
     let seed: u64 = args.get(1).map_or(Ok(0), |s| s.parse()).map_err(|e| bertopic_core::Error::Param(format!("seed: {e}")))?;
     let mode = args.get(2).map_or("rust", String::as_str);
+    let tree = args.get(3).is_some_and(|a| a == "tree");
 
     let docs_json = read_json(&derived.join("docs.json"))?;
     let docs: Vec<String> = serde_json::from_value(docs_json["docs"].clone())?;
@@ -80,13 +84,34 @@ fn main() -> Result<()> {
     let outliers = topics.iter().filter(|&&t| t == -1).count();
     let runs = derived.join("runs");
     std::fs::create_dir_all(&runs)?;
-    let record = serde_json::json!({
+    let mut record = serde_json::json!({
         "impl": if mode == "rust" { "rust" } else { "rust on python umap" },
         "seed": seed,
         "fit_seconds": seconds,
         "topics": topics,
         "topic_words": words,
     });
+    if tree {
+        let t0 = Instant::now();
+        let hier = model.hierarchical_topics(&refs, true)?;
+        let rows: Vec<serde_json::Value> = hier
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "parent_id": r.parent_id,
+                    "parent_name": r.parent_name,
+                    "topics": r.topics,
+                    "child_left_id": r.child_left_id,
+                    "child_right_id": r.child_right_id,
+                    "distance": r.distance,
+                })
+            })
+            .collect();
+        record["hierarchy"] = serde_json::json!(rows);
+        record["hierarchy_seconds"] = serde_json::json!(t0.elapsed().as_secs_f64());
+        record["topic_tree"] = serde_json::json!(BERTopic::get_topic_tree(&hier, None, false));
+        println!("hierarchy: {} merges in {:.1?}", rows.len(), t0.elapsed());
+    }
     std::fs::write(runs.join(&out_name), serde_json::to_string(&record)?)?;
     println!("{mode} seed {seed}: {n_topics} topics, {outliers} outliers, {seconds:.1}s -> {out_name}");
     Ok(())
