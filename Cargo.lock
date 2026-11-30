@@ -889,6 +889,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hlda"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
