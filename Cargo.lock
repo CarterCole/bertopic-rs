@@ -112,15 +112,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bertopic-eval"
-version = "0.1.0"
-dependencies = [
- "bertopic-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "bertopic-reduce"
 version = "0.1.0"
 dependencies = [
@@ -2004,6 +1995,13 @@ dependencies = [
  "unicode-normalization-alignments",
  "unicode-segmentation",
  "unicode_categories",
+]
+
+[[package]]
+name = "topic-coherence"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

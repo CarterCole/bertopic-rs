@@ -1,19 +1,25 @@
-"""Reference values for bertopic-eval: gensim's topic coherence, topic diversity as
-OCTIS defines it, and scikit-learn's NMI and adjusted Rand index.
+"""Reference values for the topic-coherence crate: gensim's topic coherence, topic
+diversity as OCTIS defines it, and scikit-learn's NMI and adjusted Rand index.
 
-Run from the repository root:  .venv/bin/python pyref/bertopic-eval.py
+Run from the repository root:  .venv/bin/python -P pyref/topic-coherence.py
 
-Reads fixtures/shared/pipeline.json (the 240 docs and each aspect's topic words) and
-fixtures/shared/meanings.json (the corpus topics). Writes fixtures/bertopic-eval/eval.json:
+Reads fixtures/shared/pipeline.json (240 docs and a BERTopic run's topic words and
+topic assignments) and fixtures/shared/meanings.json (the corpus topics). Writes
+fixtures/topic-coherence/eval.json, which holds everything the crate's parity tests
+read, so they need no other fixture:
 
-- texts: the 240 docs tokenised with CountVectorizer().build_analyzer() (lowercase,
-  token_pattern \\b\\w\\w+\\b), which the Rust crate reproduces (checked by a test).
+- docs: the 240 raw docs.
+- texts: those docs tokenised with CountVectorizer().build_analyzer() (lowercase,
+  token_pattern \\b\\w\\w+\\b), which the Rust crate's `tokenize` reproduces (checked by
+  a test).
 - pipeline: for each aspect in pipeline.json (Main, KeyBERT, MMR), the top 10 words of
   each topic except -1, and gensim's per-topic and aggregate coherence for u_mass,
   c_v, c_npmi and c_uci with gensim's default window sizes.
 - diversity: OCTIS's topic diversity on those top-10 words.
-- agreement: NMI (arithmetic average) and ARI of pipeline.json's topics against the
-  corpus topics, with the outlier topic -1 kept as a label and with it dropped.
+- labels: the corpus topics ("true") and the BERTopic run's topics ("pred", with the
+  outlier topic -1) for the 240 docs.
+- agreement: NMI (arithmetic average) and ARI of those labelings, with the outlier
+  topic -1 kept as a label and with it dropped.
 - synthetic: a small hand-written corpus that exercises the parts of gensim's
   pipeline the 240 docs do not: window sliding with repeated words, empty and short
   documents, topic words missing from the texts, and the topn truncation rule.
@@ -39,7 +45,7 @@ logging.getLogger("gensim").setLevel(logging.ERROR)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHARED = ROOT / "fixtures" / "shared"
-OUT = ROOT / "fixtures" / "bertopic-eval"
+OUT = ROOT / "fixtures" / "topic-coherence"
 MEASURES = ["u_mass", "c_v", "c_npmi", "c_uci"]
 ASPECTS = ["Main", "KeyBERT", "MMR"]
 TOPN = 10
@@ -156,8 +162,10 @@ def main():
         "sources": {"gensim": gensim.__version__, "scikit-learn": sklearn.__version__,
                     "tokenizer": "sklearn CountVectorizer().build_analyzer()"},
         "measures": MEASURES,
+        "docs": docs,
         "texts": texts,
         "pipeline": pipeline,
+        "labels": {"true": true_labels, "pred": pred},
         "agreement": agree,
         "synthetic": {"texts": syn_texts, "topics": syn_topics, "cases": cases},
         "agreement_cases": agreement_cases,

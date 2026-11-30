@@ -1,0 +1,18 @@
+[package]
+name = "topic-coherence"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Topic coherence (u_mass, c_v, c_npmi, c_uci) with gensim's numbers, plus topic diversity, NMI and ARI, for any topic model"
+license = "Apache-2.0"
+repository = "https://github.com/CarterCole/bertopic-rs"
+readme = "README.md"
+keywords = ["topic-modeling", "coherence", "npmi", "nlp", "gensim"]
+categories = ["text-processing", "science"]
+# The parity tests read fixtures outside this folder, so they stay in the repository.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"
