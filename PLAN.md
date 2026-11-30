@@ -1,6 +1,6 @@
 # Plan: porting BERTopic to Rust in parallel
 
-Seven units, one per crate, built at the same time in separate git worktrees and
+Eight units, one per crate, built at the same time in separate git worktrees and
 merged by the coordinator (the session that started them). `bertopic-core` is
 already written; every unit builds against its traits.
 
@@ -43,6 +43,9 @@ already written; every unit builds against its traits.
   sentences, in `docs` order.
 - `vocab_embeddings.json` + `.f32`: the same model's embeddings of the 1068
   vocabulary words.
+- `embedded_strings.json` + `.f32` (from `pyref/make_embedded_strings.py`): the
+  other strings BERTopic embedded during that fit, with their embeddings: the empty
+  string and each topic's 30 words joined with spaces, which MMR embeds.
 - `pipeline.json`: Python BERTopic fitted on those 240 documents with those
   embeddings (`umap_model=UMAP(n_neighbors=15, n_components=5, min_dist=0.0,
   metric="cosine", random_state=42)`, `HDBSCAN(min_cluster_size=10)`,
@@ -104,9 +107,24 @@ already written; every unit builds against its traits.
    each topic's documents joined, c-TF-IDF, top 10 words, representative documents,
    representation aspects), `transform`, `get_topic`, `get_topic_info` (names like
    `0_word_word_word_word`), `get_document_info`, `approximate_distribution`,
-   `find_topics`, `reduce_topics`, `reduce_outliers` and `update_topics`. The other
+   `find_topics`, `reduce_topics`, `reduce_outliers`, `update_topics`, and the topic
+   hierarchy: `hierarchical_topics` (Ward linkage over the cosine distance of the
+   topics' c-TF-IDF, with optimal leaf ordering, and c-TF-IDF words for every merged
+   node, as `scipy.cluster.hierarchy` and BERTopic compute them) and `get_topic_tree`.
+   The other
    crates are being written at the same time, so test with doubles built from the
    fixtures (a reducer returning `reduced`, a clusterer returning
    `hdbscan_labels`, a weighting returning `c_tf_idf`) and check you reproduce
    `topics`, `topic_info` and the Main words. Write an end-to-end test against the
    real crates behind `#[ignore]`, for the coordinator to turn on after merging.
+8. **hlda**: hierarchical LDA (Blei, Griffiths & Jordan), the classic multi-level
+   topic model, alongside BERTopic for comparison: a nested Chinese restaurant
+   process over a tree of fixed depth, each document a path from the root with its
+   words spread over that path's levels, fitted by collapsed Gibbs sampling over
+   paths and level assignments. Parameters and defaults as tomotopy's `HLDAModel`
+   (`depth`, `alpha`, `eta`, `gamma`) and a seed. Output: the tree with each node's
+   top words and document count, each document's path, and the model's log
+   likelihood. It is lexical like LDA, so on `fixtures/shared/` it shows what a
+   word-based hierarchy finds where paraphrases share no words. Parity can't be
+   exact (the sampler is random), so test that it recovers a planted hierarchy from
+   a synthetic corpus, that the likelihood rises, and that a seed reproduces a run.
