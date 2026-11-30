@@ -1,0 +1,15 @@
+# Bit-for-bit comparison of the series (applied to alexile/runes) with the vendored
+# rune-umap of bertopic-rs at commit e446a84 (crates/bertopic-reduce/vendor/rune-umap),
+# copied beside it with its package renamed to rune-umap-vendored and its lib to
+# rune_umap_vendored. Adjust both paths, then: cargo run --release
+[package]
+name = "equiv"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+series = { package = "rune-umap", path = "../../runes/crates/ml/rune-umap" }
+vendored = { package = "rune-umap-vendored", path = "../../vendored-umap" }
+
+[workspace]

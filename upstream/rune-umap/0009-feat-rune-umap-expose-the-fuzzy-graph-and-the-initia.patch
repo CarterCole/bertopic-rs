@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:10:04 -0600
+Subject: [PATCH 9/9] feat(rune-umap): expose the fuzzy graph and the initial
+ layout
+
+Umap::try_graph returns the fuzzy graph a fit optimises (undirected
+edges (i, j, weight), i < j, sorted, after pruning), and
+Umap::try_initial_layout the layout its SGD starts from, scaled as
+umap-learn's legacy pipeline scales it. Both take the same parameters
+and validation as try_fit and leave its output unchanged.
+
+They make each stage comparable with umap-learn's on the same input
+(its fuzzy_simplicial_set graph and the embedding simplicial_set_embedding
+passes to the optimiser), which is how the previous patches were checked:
+on 240 documents the graph matched umap-learn's edge for edge, with
+weights within 4.1e-7, and the initial layout matched to 7.4e-4.
+
+fit_inner is split into graph_stage and initial_layout to share the code.
+initial_layout_is_where_the_fit_starts checks that a one-epoch fit (the
+SGD samples nothing in epoch 0) returns exactly try_initial_layout, for
+spectral and random initialisation, and that try_graph's edges are
+sorted with weights in (0, 1]; both methods have doc examples.
+
+This patch is optional: the series is complete without it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md  |   7 ++
+ crates/ml/rune-umap/src/lib.rs | 141 +++++++++++++++++++++++++++++----
+ 2 files changed, 134 insertions(+), 14 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index 3672fbc..50a98fb 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -90,6 +90,13 @@ keeps each point's `k` nearest neighbours (1.0 = perfect), matching
+ `sklearn.manifold.trustworthiness`. It wraps the shared implementation in
+ `rune-ml-core`, so scores line up with `rune-tsne` and `rune-pca`.
+ 
++### Inspecting the pipeline
++
++`Umap::try_graph` returns the fuzzy graph a fit optimises (undirected edges
++`(i, j, weight)`, after pruning) and `Umap::try_initial_layout` the layout its
++SGD starts from, for comparing either stage with another implementation such as
++umap-learn.
++
+ ### Standalone kNN graphs
+ 
+ The neighbour search UMAP uses is public in the `knn` module, for code that
+diff --git a/crates/ml/rune-umap/src/lib.rs b/crates/ml/rune-umap/src/lib.rs
+index e366bf7..836260a 100644
+--- a/crates/ml/rune-umap/src/lib.rs
++++ b/crates/ml/rune-umap/src/lib.rs
+@@ -641,11 +641,67 @@ impl Umap {
+         Ok(())
+     }
+ 
+-    fn fit_inner(
++    /// The fuzzy graph [`Umap::try_fit`] optimises: undirected edges `(i, j, weight)`
++    /// with `i < j`, sorted, after umap-learn's pruning (edges lighter than
++    /// `max_weight / n_epochs` are dropped; the SGD would never sample them).
++    ///
++    /// # Errors
++    ///
++    /// As [`Umap::try_fit`].
++    ///
++    /// # Example
++    ///
++    /// ```rust
++    /// use rune_umap::Umap;
++    ///
++    /// let points: Vec<Vec<f64>> = (0..20)
++    ///     .map(|i| vec![f64::from(i), f64::from(i % 3)])
++    ///     .collect();
++    /// let graph = Umap::new().n_neighbors(4).try_graph(&points)?;
++    /// assert!(graph.iter().all(|&(i, j, w)| i < j && w > 0.0 && w <= 1.0));
++    /// # Ok::<(), rune_umap::UmapError>(())
++    /// ```
++    pub fn try_graph(&self, points: &[Vec<f64>]) -> Result<Vec<(usize, usize, f64)>, UmapError> {
++        Ok(self.graph_stage(points, None)?.edges)
++    }
++
++    /// The layout the SGD in [`Umap::try_fit`] starts from, one row per point: the
++    /// spectral layout (or uniform noise, with `spectral_init(false)`) scaled so its
++    /// largest `|x|` is 10, with umap-learn's `N(0, 1e-4)` noise, then each column
++    /// min-max scaled to `[0, 10]`, as umap-learn's legacy pipeline does.
++    ///
++    /// # Errors
++    ///
++    /// As [`Umap::try_fit`].
++    ///
++    /// # Example
++    ///
++    /// ```rust
++    /// use rune_umap::Umap;
++    ///
++    /// let points: Vec<Vec<f64>> = (0..20)
++    ///     .map(|i| vec![f64::from(i), f64::from(i % 3)])
++    ///     .collect();
++    /// let init = Umap::new().n_neighbors(4).try_initial_layout(&points)?;
++    /// assert_eq!(init.len(), 20);
++    /// assert!(init.iter().flatten().all(|&x| (0.0..=10.0).contains(&x)));
++    /// # Ok::<(), rune_umap::UmapError>(())
++    /// ```
++    pub fn try_initial_layout(&self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, UmapError> {
++        let mut g = self.graph_stage(points, None)?;
++        let flat = self.initial_layout(points, &g.edges, &mut g.rng);
++        Ok(flat
++            .chunks_exact(self.n_components)
++            .map(<[f64]>::to_vec)
++            .collect())
++    }
++
++    /// Validates the input and builds the pruned fuzzy graph.
++    fn graph_stage(
+         &self,
+         points: &[Vec<f64>],
+         labels: Option<&[Option<i64>]>,
+-    ) -> Result<FittedUmap, UmapError> {
++    ) -> Result<GraphStage, UmapError> {
+         self.validate_params()?;
+         let n_features = quality::validate_matrix(points)?;
+         let n = points.len();
+@@ -680,8 +736,6 @@ impl Umap {
+ 
+         let default_epochs = if n <= 10_000 { 500 } else { 200 };
+         let n_epochs = self.n_epochs.unwrap_or(default_epochs);
+-        let n_transform_epochs = self.n_transform_epochs.unwrap_or(100);
+-        let (a, b) = params::fit_ab(self.min_dist, self.spread);
+ 
+         let mut rng = rng::Rng::new(self.random_seed);
+         let exact = match self.knn_method {
+@@ -714,24 +768,54 @@ impl Umap {
+         edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
+         prune(&mut edges, n_epochs, default_epochs);
+ 
++        Ok(GraphStage {
++            n_features,
++            n_epochs,
++            edges,
++            rng,
++        })
++    }
++
++    /// umap-learn's initial layout for the (pruned) graph; see
++    /// [`Umap::try_initial_layout`].
++    fn initial_layout(
++        &self,
++        points: &[Vec<f64>],
++        edges: &[(usize, usize, f64)],
++        rng: &mut rng::Rng,
++    ) -> Vec<f64> {
++        let n = points.len();
+         // umap-learn's legacy pipeline: the spectral layout scaled to a largest |x|
+         // of 10 with N(0, 1e-4) noise, then any initialisation min-max scaled to
+         // [0, 10] per column.
+         let mut flat = if self.use_spectral_init {
+-            let mut flat = spectral::spectral_layout(
+-                points,
+-                self.metric,
+-                &edges,
+-                n,
+-                self.n_components,
+-                &mut rng,
+-            );
+-            layout::noisy_scale(&mut flat, &mut rng);
++            let mut flat =
++                spectral::spectral_layout(points, self.metric, edges, n, self.n_components, rng);
++            layout::noisy_scale(&mut flat, rng);
+             flat
+         } else {
+-            layout::init_random(n, self.n_components, &mut rng)
++            layout::init_random(n, self.n_components, rng)
+         };
+         layout::rescale_columns(&mut flat, self.n_components);
++        flat
++    }
++
++    fn fit_inner(
++        &self,
++        points: &[Vec<f64>],
++        labels: Option<&[Option<i64>]>,
++    ) -> Result<FittedUmap, UmapError> {
++        let GraphStage {
++            n_features,
++            n_epochs,
++            edges,
++            mut rng,
++        } = self.graph_stage(points, labels)?;
++        let n = points.len();
++        let n_transform_epochs = self.n_transform_epochs.unwrap_or(100);
++        let (a, b) = params::fit_ab(self.min_dist, self.spread);
++
++        let mut flat = self.initial_layout(points, &edges, &mut rng);
+ 
+         layout::optimize(
+             &mut flat,
+@@ -771,6 +855,14 @@ impl Umap {
+     }
+ }
+ 
++/// The validated input's fuzzy graph, and the generator state after building it.
++struct GraphStage {
++    n_features: usize,
++    n_epochs: usize,
++    edges: Vec<(usize, usize, f64)>,
++    rng: rng::Rng,
++}
++
+ /// Drops the edges the SGD would never sample, as umap-learn's
+ /// `simplicial_set_embedding` does before the initialisation: those lighter than
+ /// `max_weight / n_epochs` (`max_weight / default_epochs` when `n_epochs <= 10`).
+@@ -1291,6 +1383,27 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn initial_layout_is_where_the_fit_starts() {
++        // With one epoch the SGD samples nothing, so the fit returns the initial layout.
++        let pts = two_blobs(15);
++        for spectral in [true, false] {
++            let umap = Umap::new()
++                .n_neighbors(6)
++                .n_epochs(1)
++                .spectral_init(spectral);
++            let fitted = umap.try_fit(&pts).unwrap();
++            assert_eq!(fitted.embedding, umap.try_initial_layout(&pts).unwrap());
++        }
++        let graph = Umap::new().n_neighbors(6).try_graph(&pts).unwrap();
++        assert!(
++            graph
++                .windows(2)
++                .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
++        );
++        assert!(graph.iter().all(|&(i, j, w)| i < j && w > 0.0 && w <= 1.0));
++    }
++
+     #[test]
+     fn edges_the_sgd_never_samples_are_pruned() {
+         let edges = vec![(0, 1, 1.0), (0, 2, 0.03), (1, 2, 0.002), (2, 3, 0.0019)];
+-- 
+2.56.1
+

@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:09:03 -0600
+Subject: [PATCH 8/9] fix(rune-umap): draw negative samples on umap-learn's
+ schedule
+
+umap-learn's legacy SGD gives each directed edge a negative-sample
+period, eps / negative_sample_rate, and a counter. When the edge is
+sampled at epoch e it draws int((e - next_negative) / eps_negative)
+negatives and advances the counter by that many periods, so an edge
+draws one fewer than the rate on its first sample (four at the default
+of 5) and the rate on average after. Each draw is uniform over all n
+points; drawing the head itself is a no-op (umap-learn 0.6.0,
+umap/layouts.py, lines 212-242).
+
+rune-umap drew exactly negative_sample_rate negatives per sample and
+redrew whenever it drew the head. negatives_due() implements the
+schedule and optimize() draws from all n points, skipping the head.
+FittedUmap::transform keeps its own sampling.
+
+negative_samples_follow_umap_learn checks the counts for edges with
+periods of 1 and 2 epochs (4, 5, 5) and 2.5 epochs (5, 4, 6, 4).
+
+Effect: with this patch on top of the previous ones, the clustering
+agreement measured in the previous patch (HDBSCAN on BERTopic-style
+5-d cosine embeddings of 240 documents, against BERTopic's reference
+topics) rose from a mean ARI of 0.550 to 0.593 over seeds 1-20. Over
+seeds 1-50 the series scores 0.562 (sd 0.118) against umap-learn's 0.578
+(sd 0.082): a difference of 0.016 with a standard error of 0.021. It was
+0.442 before the series.
+
+Behaviour change: embeddings change for a given seed, and a fit draws
+slightly fewer negatives in total (one fewer per edge).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md     |  4 +-
+ crates/ml/rune-umap/src/layout.rs | 65 ++++++++++++++++++++++++++++---
+ crates/ml/rune-umap/src/lib.rs    |  4 ++
+ 3 files changed, 66 insertions(+), 7 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index cd9961c..3672fbc 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -183,8 +183,8 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+    `multi_component_layout` does), or random, scaled as umap-learn scales it (largest `|x|` 10 plus `N(0, 10⁻⁴)`
+    noise for the spectral layout, then each axis min-max scaled to `[0, 10]`),
+    then SGD with attractive forces along graph edges, each edge sampled from
+-   both of its ends as umap-learn samples it, and repulsive forces to sampled
+-   negative pairs; the learning rate holds for two epochs, then
++   both of its ends as umap-learn samples it, and repulsive forces to negative
++   samples drawn on umap-learn's schedule; the learning rate holds for two epochs, then
+    decays linearly towards 0, as umap-learn's does.
+ 
+ ## License
+diff --git a/crates/ml/rune-umap/src/layout.rs b/crates/ml/rune-umap/src/layout.rs
+index e996103..d4acea0 100644
+--- a/crates/ml/rune-umap/src/layout.rs
++++ b/crates/ml/rune-umap/src/layout.rs
+@@ -61,8 +61,9 @@ pub fn rescale_columns(coords: &mut [f64], dim: usize) {
+ /// For each epoch, iterates over both directions of every edge, as umap-learn's
+ /// legacy SGD walks its symmetric graph, and samples those whose scheduling
+ /// counter has elapsed. Each sample pulls both ends together (one attractive
+-/// step) and pushes its head away from `negative_sample_rate` random points
+-/// (repulsive steps).
++/// step) and pushes its head away from random points (repulsive steps), drawn on
++/// umap-learn's negative-sample schedule: `negative_sample_rate` per sample on
++/// average, one fewer on an edge's first sample.
+ #[allow(
+     clippy::cast_precision_loss,
+     reason = "counts and indices stay far below 2^52, so the f64 conversion is exact"
+@@ -94,6 +95,9 @@ pub fn optimize(
+     let max_w = edges.iter().map(|(_, _, w)| *w).fold(0.0_f64, f64::max);
+     let eps_per: Vec<f64> = edges.iter().map(|(_, _, w)| max_w / w).collect();
+     let mut next_sample_at: Vec<f64> = eps_per.clone();
++    let rate = negative_sample_rate as f64;
++    let eps_neg: Vec<f64> = eps_per.iter().map(|e| e / rate).collect();
++    let mut next_negative_at: Vec<f64> = eps_neg.clone();
+ 
+     for epoch in 0..n_epochs {
+         let lr = learning_rate(initial_lr, epoch, n_epochs);
+@@ -108,14 +112,39 @@ pub fn optimize(
+             let (i, j, _) = edges[k];
+             attractive_step(embedding, i, j, nc, a, b, lr);
+ 
+-            for _ in 0..negative_sample_rate {
+-                let neg_j = sample_negative(rng, n, i);
+-                repulsive_step(embedding, i, neg_j, nc, a, b, lr);
++            let n_neg = negatives_due(epoch_f, &mut next_negative_at[k], eps_neg[k]);
++            for _ in 0..n_neg {
++                // Drawn from all n points; drawing the head itself is a no-op, as in
++                // umap-learn.
++                let neg_j = rng.next_usize(n);
++                if neg_j != i {
++                    repulsive_step(embedding, i, neg_j, nc, a, b, lr);
++                }
+             }
+         }
+     }
+ }
+ 
++/// umap-learn's negative-sample schedule: an edge sampled at `epoch` draws
++/// `floor((epoch − next_negative) / eps_negative)` negative samples, and
++/// `next_negative` advances by that many periods. `eps_negative` is the edge's
++/// sampling period divided by `negative_sample_rate`.
++#[allow(
++    clippy::cast_possible_truncation,
++    clippy::cast_sign_loss,
++    clippy::cast_precision_loss,
++    reason = "a small non-negative count, truncated as umap-learn's int()"
++)]
++#[allow(
++    clippy::suboptimal_flops,
++    reason = "unfused, as umap-learn's `+=`, so the next count sees the same value"
++)]
++fn negatives_due(epoch: f64, next_negative: &mut f64, eps_negative: f64) -> usize {
++    let count = ((epoch - *next_negative) / eps_negative).max(0.0) as usize;
++    *next_negative += count as f64 * eps_negative;
++    count
++}
++
+ /// Both directions `(i, j)` and `(j, i)` of every undirected edge, sorted by head
+ /// then tail: the order in which umap-learn's legacy SGD walks the symmetric graph
+ /// in COO form, sampling each edge from both of its ends.
+@@ -359,6 +388,32 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn negative_samples_follow_umap_learn() {
++        // At the default rate of 5, an edge sampled every epoch draws 4 negatives on
++        // its first sample and 5 after; one sampled every other epoch, the same.
++        for (eps, epochs) in [(1.0, [1.0, 2.0, 3.0]), (2.0, [2.0, 4.0, 6.0])] {
++            let eps_neg = eps / 5.0;
++            let mut next = eps_neg;
++            let counts: Vec<usize> = epochs
++                .iter()
++                .map(|&e| negatives_due(e, &mut next, eps_neg))
++                .collect();
++            assert_eq!(counts, [4, 5, 5], "period {eps}");
++        }
++        // An edge with a period of 2.5 epochs is sampled at epochs 3, 5, 8 and 10.
++        // Its negatives follow the epochs elapsed, not the samples: 19 by epoch 10,
++        // 5 per period over 10 epochs less the one held back at the start.
++        let eps_neg = 2.5 / 5.0;
++        let mut next = eps_neg;
++        let counts: Vec<usize> = [3.0, 5.0, 8.0, 10.0]
++            .iter()
++            .map(|&e| negatives_due(e, &mut next, eps_neg))
++            .collect();
++        assert_eq!(counts, [5, 4, 6, 4]);
++        assert_eq!(counts.iter().sum::<usize>(), 19);
++    }
++
+     #[test]
+     fn learning_rate_follows_umap_learn() {
+         // umap-learn's alpha is the initial rate for epoch 0 and, after epoch e, is
+diff --git a/crates/ml/rune-umap/src/lib.rs b/crates/ml/rune-umap/src/lib.rs
+index 37fd830..e366bf7 100644
+--- a/crates/ml/rune-umap/src/lib.rs
++++ b/crates/ml/rune-umap/src/lib.rs
+@@ -372,6 +372,10 @@ impl Umap {
+     /// Number of repulsive (negative) samples per attractive (positive) step.
+     /// Defaults to `5`.
+     ///
++    /// As in umap-learn, the fit draws them on a schedule: an edge's first sample
++    /// gets one fewer, and the count follows the epochs elapsed since the edge's
++    /// last draw, so it averages `rate` per sample.
++    ///
+     /// # Example
+     ///
+     /// ```rust
+-- 
+2.56.1
+

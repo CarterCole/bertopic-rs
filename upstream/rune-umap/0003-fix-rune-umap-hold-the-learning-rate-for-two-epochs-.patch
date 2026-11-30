@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:03:53 -0600
+Subject: [PATCH 3/9] fix(rune-umap): hold the learning rate for two epochs, as
+ umap-learn does
+
+umap-learn's legacy optimiser sets alpha after each epoch e to
+initial_alpha * (1 - e / n_epochs), starting from initial_alpha, so
+epochs 0 and 1 both run at the initial rate and epoch e >= 1 runs at
+initial_alpha * (1 - (e - 1) / n_epochs) (umap-learn 0.6.0,
+umap/layouts.py, _create_alpha_schedule for the "compatibility"
+optimizer, lines 1345-1355, which keeps the 0.5.x recurrence).
+rune-umap's fit used initial_lr * (1 - e / n_epochs), one epoch ahead of
+it.
+
+The schedule moves into a small learning_rate() helper with a test,
+learning_rate_follows_umap_learn: for four epochs it gives 1, 1, 0.75
+and 0.5 times the initial rate (previously 1, 0.75, 0.5 and 0.25).
+
+Behaviour change: every epoch after the first runs at a slightly higher
+rate, so embeddings change for a given seed. FittedUmap::transform keeps
+its own schedule; umap-learn's transform uses the same one as its fit, so
+it could follow in a separate change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md     |  3 ++-
+ crates/ml/rune-umap/src/layout.rs | 25 ++++++++++++++++++++++++-
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index 3a136ea..4be564b 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -177,7 +177,8 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+    `spread` using Adam over 300 sample points.
+ 4. **Layout** — spectral initialisation from the normalised graph Laplacian (or
+    random), then SGD with attractive forces along graph edges and repulsive
+-   forces to sampled negative pairs; the learning rate decays linearly to 0.
++   forces to sampled negative pairs; the learning rate holds for two epochs, then
++   decays linearly towards 0, as umap-learn's does.
+ 
+ ## License
+ 
+diff --git a/crates/ml/rune-umap/src/layout.rs b/crates/ml/rune-umap/src/layout.rs
+index f50da1d..32fa0de 100644
+--- a/crates/ml/rune-umap/src/layout.rs
++++ b/crates/ml/rune-umap/src/layout.rs
+@@ -186,7 +186,7 @@ pub fn optimize(
+     let mut next_sample_at: Vec<f64> = eps_per.clone();
+ 
+     for epoch in 0..n_epochs {
+-        let lr = initial_lr * (1.0 - epoch as f64 / n_epochs as f64).max(0.0);
++        let lr = learning_rate(initial_lr, epoch, n_epochs);
+         let epoch_f = epoch as f64;
+ 
+         for k in 0..edges.len() {
+@@ -206,6 +206,21 @@ pub fn optimize(
+     }
+ }
+ 
++/// The learning rate for `epoch` of `n_epochs`, on umap-learn's legacy schedule:
++/// epochs 0 and 1 both use the initial rate, then it decays linearly as
++/// `initial · (1 − (epoch − 1) / n_epochs)`.
++#[allow(
++    clippy::cast_precision_loss,
++    reason = "epoch counts stay far below 2^52, so the f64 conversion is exact"
++)]
++fn learning_rate(initial: f64, epoch: usize, n_epochs: usize) -> f64 {
++    if epoch == 0 {
++        initial
++    } else {
++        initial * (1.0 - (epoch - 1) as f64 / n_epochs as f64).max(0.0)
++    }
++}
++
+ /// Parameters for [`optimize_transform`].
+ pub struct TransformParams {
+     pub n_train: usize,
+@@ -416,6 +431,14 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn learning_rate_follows_umap_learn() {
++        // umap-learn's alpha is the initial rate for epoch 0 and, after epoch e, is
++        // set to initial * (1 - e / n_epochs) for the next one.
++        let lrs: Vec<f64> = (0..4).map(|e| learning_rate(1.0, e, 4)).collect();
++        assert_eq!(lrs, [1.0, 1.0, 0.75, 0.5]);
++    }
++
+     #[test]
+     fn spectral_init_picks_positive_eigenvalues_on_ring() {
+         let n = 8;
+-- 
+2.56.1
+

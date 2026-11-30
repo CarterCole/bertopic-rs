@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carter Cole <carter@cartercole.com>
+Date: Mon, 30 Nov 2026 14:07:29 -0600
+Subject: [PATCH 7/9] fix(rune-umap): sample every edge from both ends, as
+ umap-learn's SGD does
+
+umap-learn's legacy optimiser walks the symmetric fuzzy graph in COO
+form, so each undirected edge (i, j) appears twice, as (i, j) and (j, i),
+each with its own sampling schedule. Every sample pulls both ends
+together (move_other=True) and pushes the head away from its negative
+samples (umap-learn 0.6.0, umap/layouts.py,
+_optimize_layout_euclidean_single_epoch from line 119; the head/tail
+walk at lines 148-210; umap/umap_.py passes the COO rows and columns as
+head and tail at lines 2012-2033).
+
+rune-umap walked each undirected edge once, with i < j. Every edge got
+half of umap-learn's attraction, and its repulsion fell only on the
+lower-indexed end, so how hard a point was pushed away from the rest
+depended on its index.
+
+both_directions() expands the edge list into both directions, sorted by
+head then tail as the COO walk is, and optimize() samples from that;
+every_edge_is_walked_from_both_ends checks the expansion.
+
+Effect: on 240 sentence embeddings (n_neighbors=15, n_components=5,
+min_dist=0, cosine; the BERTopic setting), HDBSCAN(min_cluster_size=10)
+on the embedding agreed with BERTopic's reference topics at a mean ARI
+of 0.550 over seeds 1-20, up from 0.439 with the previous patches alone.
+umap-learn's own embeddings score 0.58.
+
+Behaviour change: embeddings change for a given seed, and the SGD does
+twice the work per epoch, as umap-learn's does: a 240 x 384 fit went
+from about 90 ms to 165 ms with the next patch included.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/ml/rune-umap/README.md     |  5 +++--
+ crates/ml/rune-umap/src/layout.rs | 37 ++++++++++++++++++++++++++++---
+ 2 files changed, 37 insertions(+), 5 deletions(-)
+
+diff --git a/crates/ml/rune-umap/README.md b/crates/ml/rune-umap/README.md
+index 144ebfa..cd9961c 100644
+--- a/crates/ml/rune-umap/README.md
++++ b/crates/ml/rune-umap/README.md
+@@ -182,8 +182,9 @@ $ rune-umap blobs.csv --n-neighbors 5 --n-epochs 500
+    disconnected graph are laid out apart, as umap-learn's
+    `multi_component_layout` does), or random, scaled as umap-learn scales it (largest `|x|` 10 plus `N(0, 10⁻⁴)`
+    noise for the spectral layout, then each axis min-max scaled to `[0, 10]`),
+-   then SGD with attractive forces along graph edges and repulsive
+-   forces to sampled negative pairs; the learning rate holds for two epochs, then
++   then SGD with attractive forces along graph edges, each edge sampled from
++   both of its ends as umap-learn samples it, and repulsive forces to sampled
++   negative pairs; the learning rate holds for two epochs, then
+    decays linearly towards 0, as umap-learn's does.
+ 
+ ## License
+diff --git a/crates/ml/rune-umap/src/layout.rs b/crates/ml/rune-umap/src/layout.rs
+index bd73549..e996103 100644
+--- a/crates/ml/rune-umap/src/layout.rs
++++ b/crates/ml/rune-umap/src/layout.rs
+@@ -58,9 +58,11 @@ pub fn rescale_columns(coords: &mut [f64], dim: usize) {
+ 
+ /// Runs the UMAP SGD optimisation on the flat embedding buffer.
+ ///
+-/// For each epoch, iterates over all edges and samples those whose scheduling
+-/// counter has elapsed. Each sampled edge generates one attractive (positive)
+-/// gradient step and `negative_sample_rate` repulsive (negative) steps.
++/// For each epoch, iterates over both directions of every edge, as umap-learn's
++/// legacy SGD walks its symmetric graph, and samples those whose scheduling
++/// counter has elapsed. Each sample pulls both ends together (one attractive
++/// step) and pushes its head away from `negative_sample_rate` random points
++/// (repulsive steps).
+ #[allow(
+     clippy::cast_precision_loss,
+     reason = "counts and indices stay far below 2^52, so the f64 conversion is exact"
+@@ -87,6 +89,7 @@ pub fn optimize(
+     if edges.is_empty() {
+         return;
+     }
++    let edges = both_directions(edges);
+ 
+     let max_w = edges.iter().map(|(_, _, w)| *w).fold(0.0_f64, f64::max);
+     let eps_per: Vec<f64> = edges.iter().map(|(_, _, w)| max_w / w).collect();
+@@ -113,6 +116,18 @@ pub fn optimize(
+     }
+ }
+ 
++/// Both directions `(i, j)` and `(j, i)` of every undirected edge, sorted by head
++/// then tail: the order in which umap-learn's legacy SGD walks the symmetric graph
++/// in COO form, sampling each edge from both of its ends.
++fn both_directions(edges: &[(usize, usize, f64)]) -> Vec<(usize, usize, f64)> {
++    let mut edges: Vec<(usize, usize, f64)> = edges
++        .iter()
++        .flat_map(|&(i, j, w)| [(i, j, w), (j, i, w)])
++        .collect();
++    edges.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
++    edges
++}
++
+ /// The learning rate for `epoch` of `n_epochs`, on umap-learn's legacy schedule:
+ /// epochs 0 and 1 both use the initial rate, then it decays linearly as
+ /// `initial · (1 − (epoch − 1) / n_epochs)`.
+@@ -328,6 +343,22 @@ mod tests {
+         assert!((coords[0].max(coords[2]) - 10.0).abs() < 1e-12);
+     }
+ 
++    #[test]
++    fn every_edge_is_walked_from_both_ends() {
++        let edges = [(0, 1, 0.5), (0, 2, 1.0), (1, 2, 0.25)];
++        assert_eq!(
++            both_directions(&edges),
++            [
++                (0, 1, 0.5),
++                (0, 2, 1.0),
++                (1, 0, 0.5),
++                (1, 2, 0.25),
++                (2, 0, 1.0),
++                (2, 1, 0.25),
++            ]
++        );
++    }
++
+     #[test]
+     fn learning_rate_follows_umap_learn() {
+         // umap-learn's alpha is the initial rate for epoch 0 and, after epoch e, is
+-- 
+2.56.1
+
