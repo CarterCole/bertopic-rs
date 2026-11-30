@@ -68,7 +68,7 @@ def main():
     dictionary = Dictionary(texts)
     rows = []
     for path in sorted((derived / "runs").glob("*_seed*.json")):
-        if "reduced" in path.name:
+        if "reduced" in path.name or path.name.startswith("hlda"):
             continue
         run = json.loads(path.read_text())
         rows.append(score(run, texts, dictionary, d["labels"]))
