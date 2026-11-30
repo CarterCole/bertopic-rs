@@ -1,0 +1,71 @@
+[package]
+name = "bertopic-rs"
+description = "Unofficial Rust port of BERTopic: topic modelling with document embeddings, UMAP, HDBSCAN and class-based TF-IDF"
+version.workspace = true
+edition.workspace = true
+# The crate is Apache-2.0; the vendored rune-umap in src/dimensionality/rune_umap is MIT.
+license = "Apache-2.0 AND MIT"
+rust-version.workspace = true
+repository = "https://github.com/CarterCole/bertopic-rs"
+documentation = "https://docs.rs/bertopic-rs"
+readme = "README.md"
+keywords = ["bertopic", "topic-modeling", "nlp", "embeddings", "clustering"]
+categories = ["science", "text-processing", "algorithms"]
+# The tests and the benchmark example read the Python reference outputs in the
+# workspace's fixtures/ folder, which is not packaged, so only the library ships.
+include = ["src/**/*", "README.md", "LICENSE", "NOTICE"]
+
+[lib]
+name = "bertopic"
+
+[features]
+default = ["umap", "hdbscan"]
+# UMAP (dimensionality::Umap), on a vendored and patched rune-umap.
+umap = ["dep:rayon", "dep:rune-ml-core"]
+# HDBSCAN (cluster::Hdbscan and its condensed tree), on hdbscan-rs.
+hdbscan = ["dep:hdbscan-rs", "dep:ndarray"]
+# The sentence-transformers embedder on candle (backend::SentenceTransformer).
+candle = ["dep:candle-core", "dep:candle-nn", "dep:hf-hub", "dep:tokenizers"]
+# Run the embedder on Metal (Apple GPU): backend::metal_device.
+metal = ["candle", "candle-core/metal", "candle-nn/metal"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2.0.17"
+sha2 = "0.10"
+# umap
+rayon = { version = "1", optional = true }
+rune-ml-core = { version = "0.1.1", features = ["rayon"], optional = true }
+# hdbscan
+hdbscan-rs = { version = "0.6.1", optional = true }
+ndarray = { version = "0.16", optional = true }
+# candle
+candle-core = { version = "0.11.1", optional = true }
+candle-nn = { version = "0.11.1", optional = true }
+hf-hub = { version = "0.4.3", default-features = false, features = ["ureq"], optional = true }
+tokenizers = { version = "0.23.2", default-features = false, optional = true }
+
+[[test]]
+name = "embed_parity"
+required-features = ["candle"]
+
+[[test]]
+name = "e2e"
+required-features = ["candle", "umap", "hdbscan"]
+
+[[test]]
+name = "reduce_parity"
+required-features = ["umap"]
+
+[[test]]
+name = "cluster_parity"
+required-features = ["hdbscan"]
+
+[[example]]
+name = "newsgroups"
+required-features = ["umap", "hdbscan"]
+
+[package.metadata.docs.rs]
+features = ["candle"]
+rustdoc-args = ["--cfg", "docsrs"]
