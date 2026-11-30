@@ -8,6 +8,64 @@
 //! hierarchy by merging those groups afterwards, while hLDA builds the hierarchy and
 //! the topics together, from which words occur together.
 //!
+//! # On the meanings corpus
+//!
+//! `examples/meanings.rs` fits a depth-3 tree, with tomotopy's other defaults
+//! (`alpha` 0.1, `eta` 0.01, `gamma` 0.1, seed 0, 1000 sweeps), to the 240 documents of
+//! `fixtures/shared/meanings.json`: 120 English sentences in 12 topics and a
+//! paraphrase of each, tokenised as scikit-learn's CountVectorizer does with English
+//! stop words removed (`pyref/hlda.py`): 1194 tokens over 920 words, five per
+//! document on average, most words used once. A sweep takes about 0.59 ms on an
+//! Apple-silicon Mac (release build; 1.6 ms with `extra_moves`). The tree has 113
+//! nodes, 39 branches and 73 leaves; its first branches, as
+//! [`Hlda::tree`] prints them (`#id (words, documents) : top words`):
+//!
+//! ```text
+//! | #0 (79, 240) : year night packed couldn kids
+//! |   #1 (24, 15) : money buy house parents week
+//! |     #2 (18, 5) : sea annually beautiful distances enormous
+//! |     #3 (12, 5) : better camera doctor faster guitar
+//! |     #4 (8, 2) : cough ears fever high hurt
+//! |     #5 (3, 2) : backs cloud photos
+//! |     #6 (0, 1) :
+//! |   #7 (16, 15) : pass steep arithmetic climbed cyclists
+//! |     #8 (18, 6) : bangs chronologically code day delivered
+//! |     #9 (18, 4) : train physician told coach college
+//! |     #10 (7, 2) : creature legged meet silk trap
+//! |     #11 (7, 1) : clinic gave jab little protect
+//! |     #12 (5, 1) : big breakfast eats going work
+//! |     #13 (4, 1) : crowded purse stolen train
+//! |   #14 (9, 14) : called cash christmas grandfather missing
+//! |     #15 (17, 6) : company went boarding document hackers
+//! |     #16 (26, 4) : left having lost track bicycle
+//! |     #17 (10, 2) : performed beethoven debut group latest
+//! |     #18 (8, 2) : arrived coming furious instructor isn
+//! |   #19 (29, 12) : day ahead meal dawn blanketed
+//! |     #20 (17, 7) : morning past crammed highways large
+//! |     #21 (10, 3) : america collapse crossed europe firm
+//! |     #22 (6, 2) : deceived deciding panel person testifying
+//! |   #23 (17, 11) : bank month afford arrested attorney
+//! |     #24 (18, 6) : final game animal arena crowds
+//! |     #25 (12, 5) : lake summer cousins crowded hour
+//! ...
+//! ```
+//!
+//! With so few words per document and so few repeated, the root takes the handful of
+//! words several documents share (`year`, `night`, `kids`), and each branch or leaf
+//! gathers the few documents that share one or two words (`money`, `buy`, `house`);
+//! a node's other top words are each one document's own, so topics mix freely
+//! (75 of 240 documents are in a branch with their branch's most common topic).
+//!
+//! **Paraphrases.** After stop-word removal only 2 of the 120 sentence/paraphrase
+//! pairs share any word, and the tree keeps them apart: over seeds 0 to 3, 0 to 2
+//! pairs share a leaf and 0 to 5 a branch, where documents paired at random would
+//! give 1.7 and 3.5. A word-based hierarchy has nothing to join a sentence to its
+//! paraphrase when their words differ; where they do land together, it is as often
+//! a pair with no shared word as one with, which is chance. Python BERTopic on the
+//! same documents (`fixtures/shared/pipeline.json`, clustering embeddings) puts 73
+//! of the 120 pairs in one topic; each of the other 47 has a member among its
+//! outliers.
+//!
 //! # The model
 //!
 //! A tree of fixed `depth` holds one topic (a distribution over the vocabulary,
@@ -54,11 +112,17 @@
 //!   uniformly random levels (`Init::Random`) leave the sampler stuck far from planted
 //!   trees (by hundreds of nats of log joint), because whole word types start at the
 //!   wrong level.
-//! - **Extra moves** (`extra_moves`, default on). Two Metropolis-Hastings moves that
-//!   keep the exact posterior: a document's path and levels proposed together, and a
-//!   word's tokens swapped between a node's level and the next. `tests/exact.rs`
-//!   checks, by enumerating every state of tiny corpora, that the sampler with and
-//!   without them visits states in proportion to the exact posterior.
+//! - **Extra moves** (`extra_moves`, off by default). Two optional
+//!   Metropolis-Hastings moves that keep the exact posterior: a document's path and
+//!   levels proposed together, and a word's tokens swapped between a node's level
+//!   and the next, over all the node's documents at once. `tests/exact.rs` checks, by
+//!   enumerating every state of tiny corpora, that the sampler with and without them
+//!   visits states in proportion to the exact posterior. On planted three-level trees
+//!   (20 seeds each of a 2x2 and a 3x3 tree, 200 sweeps, document-frequency start)
+//!   they recovered no more trees than the paper's sampler alone (20/20 and 19/20
+//!   both ways) and made sweeps about five times slower; they do pull back word types
+//!   stuck at the wrong level as a group, which narrows the gap to the planted
+//!   state's log joint on some seeds.
 //! - **Log likelihood.** [`Hlda::log_likelihood`] is the log joint `ln p(w, z, c)`
 //!   with topics and level proportions integrated out ([`LogLikelihood`]). Its words
 //!   and levels terms are tomotopy's; its path term is the exact nCRP probability of
@@ -239,8 +303,7 @@ pub struct HldaParams {
     /// Whether each sweep adds Metropolis-Hastings moves beyond the paper's Gibbs
     /// steps, each of which leaves the posterior unchanged: a document's path and
     /// levels together, and a word's tokens swapped between a node and its parent
-    /// (default true; see the crate docs). False gives the paper's (and tomotopy's)
-    /// sampler.
+    /// (default false, the paper's and tomotopy's sampler; see the crate docs).
     pub extra_moves: bool,
 }
 
@@ -278,7 +341,7 @@ impl Default for HldaParams {
             seed: 0,
             iterations: 1000,
             init: Init::default(),
-            extra_moves: true,
+            extra_moves: false,
         }
     }
 }

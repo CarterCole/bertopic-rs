@@ -239,7 +239,7 @@ fn the_papers_sampler_matches_the_exact_posterior_at_depth_3() {
 fn extra_moves_keep_the_exact_posterior_at_depth_2() {
     let docs = vec![vec!["a", "b", "a"], vec!["a", "c"], vec!["c", "b"]];
     let params =
-        HldaParams { depth: 2, alpha: 0.5.into(), eta: 0.5, gamma: 1.0, seed: 3, ..HldaParams::default() };
+        HldaParams { depth: 2, alpha: 0.5.into(), eta: 0.5, gamma: 1.0, seed: 3, extra_moves: true, ..HldaParams::default() };
     check(docs, params, 200_000, 0.01);
 }
 
@@ -252,6 +252,8 @@ fn extra_moves_keep_the_exact_posterior_at_depth_3() {
         eta: 0.3,
         gamma: 0.7,
         seed: 4,
+        init: Init::Sequential,
+        extra_moves: true,
         ..HldaParams::default()
     };
     check(docs, params, 200_000, 0.01);
