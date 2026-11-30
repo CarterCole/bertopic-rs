@@ -210,7 +210,14 @@ fn ids_and_tree_printout() {
             assert!(parent < n.id);
             assert!(model.node(parent).children.contains(&n.id));
         }
+        let docs: Vec<usize> = model.node_docs(n.id).collect();
+        assert_eq!(docs.len(), n.num_docs);
+        assert!(docs.iter().all(|&d| model.doc_path(d)[n.level] == n.id));
     }
+    let per_level: Vec<usize> = (0..3).map(|l| model.nodes_at(l).count()).collect();
+    assert_eq!(per_level.iter().sum::<usize>(), model.nodes().len());
+    assert_eq!(per_level[0], 1);
+    assert_eq!(model.leaves().count(), per_level[2]);
     let tree = model.tree(3);
     let lines: Vec<&str> = tree.lines().collect();
     assert_eq!(lines.len(), model.nodes().len());

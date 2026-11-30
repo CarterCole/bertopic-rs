@@ -1,14 +1,29 @@
 [package]
 name = "hlda"
-description = "Hierarchical LDA (the nested Chinese restaurant process) fitted by collapsed Gibbs sampling"
+description = "Hierarchical LDA: topics arranged in a tree, from the nested Chinese restaurant process fitted by collapsed Gibbs sampling"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository = "https://github.com/CarterCole/bertopic-rs"
+readme = "README.md"
+keywords = ["lda", "topic-model", "hierarchical", "nlp", "gibbs-sampling"]
+categories = ["science", "text-processing", "algorithms"]
+# The examples read data from the repository (`fixtures/hlda/`, a 20 Newsgroups
+# sample), so they stay out of the package along with the fixtures and `pyref/`.
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
+
+[features]
+## Serialize and deserialize fitted models and parameters with serde.
+serde = ["dep:serde"]
 
 [dependencies]
 libm = "0.2"
+serde = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

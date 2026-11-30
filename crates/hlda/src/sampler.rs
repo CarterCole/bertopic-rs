@@ -81,7 +81,30 @@ struct Scratch {
 /// An hLDA sampler in progress: build it with [`HldaSampler::new`] (which draws the
 /// initial state), call [`sweep`](HldaSampler::sweep) for each iteration, and read
 /// out the fitted model with [`model`](HldaSampler::model) or
-/// [`into_model`](HldaSampler::into_model). [`Hlda::fit`] does all of that.
+/// [`into_model`](HldaSampler::into_model). [`Hlda::fit`] does all of that; the
+/// sampler is for watching the log likelihood, stopping early, or taking snapshots.
+/// `params.iterations` is ignored: you run the sweeps.
+///
+/// ```
+/// use hlda::{Corpus, HldaParams, HldaSampler};
+///
+/// let docs = vec![vec!["goal", "team"], vec!["team", "score"], vec!["bread", "bake"]];
+/// let corpus = Corpus::from_tokens(&docs);
+/// let mut sampler = HldaSampler::new(&corpus, &HldaParams { depth: 3, ..HldaParams::default() })?;
+/// for _ in 0..200 {
+///     sampler.sweep();
+///     if sampler.sweeps() % 50 == 0 {
+///         let ll = sampler.log_likelihood();
+///         println!("sweep {}: log likelihood {:.1}", sampler.sweeps(), ll[ll.len() - 1]);
+///     }
+/// }
+/// let snapshot = sampler.model(); // the tree so far; the sampler can go on
+/// sampler.sweep();
+/// let model = sampler.into_model();
+/// assert_eq!(snapshot.log_likelihood().len(), 201); // the start, then each sweep
+/// assert_eq!(model.log_likelihood().len(), 202);
+/// # Ok::<(), hlda::Error>(())
+/// ```
 #[derive(Clone)]
 pub struct HldaSampler {
     params: HldaParams,
@@ -228,7 +251,8 @@ impl HldaSampler {
     /// `params.extra_moves`, a Metropolis-Hastings move on its path and levels
     /// together; then, if `params.extra_moves`, a word-level swap for every word at
     /// every node. Records the log likelihood afterwards. In debug builds, checks
-    /// every count against the assignments after the sweep.
+    /// every count against the assignments after the sweep ([`validate`](Self::validate),
+    /// which costs about nodes × vocabulary).
     pub fn sweep(&mut self) {
         for d in 0..self.docs.len() {
             self.remove_doc(d);
@@ -245,6 +269,11 @@ impl HldaSampler {
         self.log_likelihood.push(self.log_likelihood_parts().total());
         #[cfg(debug_assertions)]
         self.validate().expect("hlda: counts inconsistent after a sweep");
+    }
+
+    /// The parameters the sampler was built with.
+    pub fn params(&self) -> &HldaParams {
+        &self.params
     }
 
     /// How many sweeps have run.
