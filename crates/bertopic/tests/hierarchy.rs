@@ -109,15 +109,31 @@ fn our_leaf_order_is_at_least_as_cheap_as_scipys() {
     let (model, docs) = fitted();
     let got = model.hierarchical_topics(&refs(&docs), true).expect("hierarchy");
     let want = expected_rows(&h);
-    let condensed = floats(&h["distance_condensed"]).into_iter().map(f64::from).collect::<Vec<_>>();
+    let condensed: Vec<f64> = h["distance_condensed"]
+        .as_array()
+        .expect("distances")
+        .iter()
+        .map(|v| v.as_f64().expect("distance"))
+        .collect();
     let ours = leaf_cost(&got, 6, &condensed);
     let scipys = leaf_cost(&want, 6, &condensed);
     assert!(ours <= scipys + 1e-9, "our leaf order costs {ours}, scipy's {scipys}");
+
+    // The numbers pyref recorded with scipy's own functions: scipy's order costs
+    // 3.883230 on this matrix, the cheapest order of the tree costs 3.788121, and ours
+    // is that cheapest order. So ours is strictly cheaper, and we keep it.
+    let lo = &h["leaf_objective"];
+    let stored_scipy = lo["scipy"].as_f64().expect("scipy objective");
+    let stored_cheapest = lo["cheapest"].as_f64().expect("cheapest objective");
+    assert!((scipys - stored_scipy).abs() < 1e-9, "scipy's order costs {scipys}, recorded {stored_scipy}");
+    assert!((ours - stored_cheapest).abs() < 1e-9, "our order costs {ours}, cheapest {stored_cheapest}");
+    assert!(stored_cheapest < stored_scipy - 1e-9);
 }
 
 /// BERTopic's table places each merge's children as scipy's `optimal_ordering` does.
-/// Our placements differ in one merge of this fixture, so this test is ignored: enable it
-/// once the placements match scipy (see the crate docs, "Differences from Python").
+/// Our placements differ in merge 6 of this fixture, where scipy's order costs more than
+/// ours (3.883230 against 3.788121, see `our_leaf_order_is_at_least_as_cheap_as_scipys`).
+/// So this test is ignored: the decision is to keep the cheaper order, not to match scipy.
 #[test]
 #[ignore = "scipy's optimal_ordering places the children of merge 6 differently (not the optimum)"]
 fn placements_match_scipys_optimal_ordering() {

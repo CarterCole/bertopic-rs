@@ -42,11 +42,12 @@
 //!   stage is passed. It also keeps the topic embeddings and representative documents
 //!   as they were, which is what BERTopic's code does in effect.
 //! - Child placement in the hierarchy. BERTopic's `optimal_ordering=True` (scipy) is not
-//!   always the cheapest leaf order: it is not on random data, and it is not on the
-//!   fixture, where it places the two leaves of merge 6 the other way round from the
-//!   cheapest order. Here the placement is the cheapest order (an exact dynamic program,
-//!   checked against brute force), so the table's children, and the tree text, differ in
-//!   that merge. The distances, merges and names agree.
+//!   the cheapest leaf order, so the table's children, and the tree text, differ in merge
+//!   6. Measured with scipy's own functions on the fixture's matrix (the sum of distances
+//!   between adjacent leaves): scipy's order costs 3.883230, the cheapest order of the
+//!   tree costs 3.788121, and ours is that cheapest order, found by an exact dynamic
+//!   program and checked against brute force. We keep ours. The distances, merges and
+//!   names agree.
 //! - `hierarchical_topics` takes no custom linkage or distance function, and needs topic
 //!   ids `0..n` (outlier excluded). Tied merge distances keep their exact values, where
 //!   BERTopic adds up to 1e-7 random noise to them.

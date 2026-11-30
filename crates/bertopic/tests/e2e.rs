@@ -44,8 +44,9 @@ fn adjusted_rand(a: &[Topic], b: &[Topic]) -> f64 {
     (index - expected) / (max - expected)
 }
 
-/// The documents and the vocabulary words, with their shared embeddings stacked, for the
-/// precomputed embedder.
+/// The documents, the vocabulary words, and the strings BERTopic embeds during the fit
+/// (the empty string and each topic's joined words, for MMR), with their shared embeddings
+/// stacked, for the precomputed embedder.
 fn lookup_table(docs: &[String]) -> (Vec<String>, Matrix) {
     let emb = load_matrix_fixture("shared/embeddings.json", "embeddings").expect("embeddings");
     let words_json: serde_json::Value = load_fixture("shared/vocab_embeddings.json").expect("word fixture");
@@ -56,10 +57,20 @@ fn lookup_table(docs: &[String]) -> (Vec<String>, Matrix) {
         .map(|w| w.as_str().expect("word").to_string())
         .collect();
     let word_emb = load_matrix_fixture("shared/vocab_embeddings.json", "embeddings").expect("word embeddings");
+    let embedded: serde_json::Value = load_fixture("shared/embedded_strings.json").expect("embedded strings fixture");
+    let extra: Vec<String> = embedded["strings"]
+        .as_array()
+        .expect("strings")
+        .iter()
+        .map(|w| w.as_str().expect("string").to_string())
+        .collect();
+    let extra_emb = load_matrix_fixture("shared/embedded_strings.json", "embeddings").expect("embedded string embeddings");
     let mut texts: Vec<String> = docs.to_vec();
     texts.extend(words);
+    texts.extend(extra);
     let mut data = emb.data().to_vec();
     data.extend_from_slice(word_emb.data());
+    data.extend_from_slice(extra_emb.data());
     (texts.clone(), Matrix::new(texts.len(), emb.cols(), data).expect("stacked embeddings"))
 }
 

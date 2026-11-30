@@ -10,6 +10,7 @@ Writes fixtures/bertopic/methods.json.
 """
 
 import copy
+import itertools
 import json
 import pathlib
 import random
@@ -214,6 +215,32 @@ def main():
         "tree": BERTopic.get_topic_tree(hier),
         "tree_tight": BERTopic.get_topic_tree(hier, tight_layout=True),
         "tree_max_distance": BERTopic.get_topic_tree(hier, max_distance=0.85),
+    }
+    # The adjacent-leaf objective (the sum of distances between neighbouring leaves, over
+    # the condensed matrix that was linked) for scipy's leaf order, and the cheapest order
+    # among those the tree allows. Our exact placement reaches the cheapest one.
+    square = squareform(condensed)
+    n_topics = square.shape[0]
+    def leaf_objective(order):
+        return float(sum(square[order[i], order[i + 1]] for i in range(len(order) - 1)))
+    linkage_plain = sch.linkage(condensed, "ward")
+    best = (float("inf"), None)
+    for flips in itertools.product([0, 1], repeat=n_topics - 1):
+        def leaves(node):
+            if node < n_topics:
+                return [node]
+            i = node - n_topics
+            a, b = leaves(int(linkage_plain[i, 0])), leaves(int(linkage_plain[i, 1]))
+            return b + a if flips[i] else a + b
+        order = leaves(2 * n_topics - 2)
+        if leaf_objective(order) < best[0]:
+            best = (leaf_objective(order), order)
+    scipy_order = [int(x) for x in sch.leaves_list(sch.linkage(condensed, "ward", optimal_ordering=True))]
+    hierarchy["leaf_objective"] = {
+        "scipy_order": scipy_order,
+        "scipy": leaf_objective(scipy_order),
+        "cheapest_order": best[1],
+        "cheapest": best[0],
     }
     (OUT / "hierarchy.json").write_text(json.dumps(hierarchy))
     print(f"{len(docs)} docs, {len(topic_ids)} topics; reduce_4 -> {len(set(out['reduce_4']['topics']))} topics")
