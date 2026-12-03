@@ -1,3 +1,5 @@
+![BERTOPIC-RS](.github/banner.png)
+
 # bertopic-rs
 
 A Rust port of [BERTopic](https://github.com/MaartenGr/BERTopic): topic modelling that
